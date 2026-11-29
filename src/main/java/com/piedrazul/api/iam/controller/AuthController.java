@@ -16,6 +16,7 @@ import com.piedrazul.api.iam.dto.LoginRequest;
 import com.piedrazul.api.iam.dto.RegisterRequest;
 import com.piedrazul.api.iam.dto.TokenResponse;
 import com.piedrazul.api.iam.exception.AuthException;
+import com.piedrazul.api.iam.exception.IdentityProviderException;
 import com.piedrazul.api.iam.infrastructure.entity.TerapistaJpaEntity;
 import com.piedrazul.api.iam.infrastructure.repository.SpringDataTerapistaRepository;
 import com.piedrazul.api.iam.mapper.UserMapper;
@@ -53,6 +54,12 @@ public class AuthController {
     @ExceptionHandler(AuthException.class)
     public ResponseEntity<String> handleAuthException(AuthException ex) {
         return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ex.getMessage());
+    }
+
+    @ExceptionHandler(IdentityProviderException.class)
+    public ResponseEntity<String> handleIdentityProviderException(IdentityProviderException ex) {
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body("El servicio de autenticacion no esta disponible. Intenta de nuevo en unos minutos.");
     }
 
     @PostMapping("/register-therapist")

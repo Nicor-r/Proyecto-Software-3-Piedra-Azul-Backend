@@ -117,6 +117,66 @@ class JwtTokenProviderTest {
         assertThat(tokenProvider.getRoleFromToken(token)).isEqualTo(RoleEnum.MEDICO);
     }
 
+    private String tokenKeycloak(String issuerClaim, List<String> roles) {
+        Date now = new Date();
+        var builder = Jwts.builder()
+                .header().keyId("keycloak-key-1").and()
+                .subject("uuid-usuario")
+                .claim("email", "usuario@piedrazul.com")
+                .claim("realm_access", Map.of("roles", roles))
+                .issuedAt(now)
+                .expiration(new Date(now.getTime() + 3600000));
+        if (issuerClaim != null) {
+            builder.issuer(issuerClaim);
+        }
+        return builder.signWith(rsaKeyPair.getPrivate(), Jwts.SIG.RS256).compact();
+    }
+
+    @Test
+    void getRoleFromToken_conRolMedicoDeKeycloak_extraeMedico() {
+        String token = tokenKeycloak(null, List.of("default-roles-piedrazul", "MEDICO"));
+
+        assertThat(tokenProvider.validateToken(token)).isTrue();
+        assertThat(tokenProvider.getRoleFromToken(token)).isEqualTo(RoleEnum.MEDICO);
+    }
+
+    @Test
+    void getRoleFromToken_conRolTherapistDeKeycloak_extraeTherapist() {
+        String token = tokenKeycloak(null, List.of("THERAPIST"));
+
+        assertThat(tokenProvider.getRoleFromToken(token)).isEqualTo(RoleEnum.THERAPIST);
+    }
+
+    @Test
+    void validateToken_conEmisorConfigurado_aceptaTokenDeKeycloakDeEseEmisor() {
+        JwtTokenProvider estricto = new JwtTokenProvider("01234567890123456789012345678901",
+                keycloakKeyResolver, "https://kc.test/realms/piedrazul");
+
+        String token = tokenKeycloak("https://kc.test/realms/piedrazul", List.of("ADMIN"));
+
+        assertThat(estricto.validateToken(token)).isTrue();
+    }
+
+    @Test
+    void validateToken_conTokenDeOtroEmisor_retornaFalse() {
+        JwtTokenProvider estricto = new JwtTokenProvider("01234567890123456789012345678901",
+                keycloakKeyResolver, "https://kc.test/realms/piedrazul");
+
+        String token = tokenKeycloak("https://otro-servidor.com/realms/piedrazul", List.of("ADMIN"));
+
+        assertThat(estricto.validateToken(token)).isFalse();
+    }
+
+    @Test
+    void validateToken_conTokenSinEmisorYEmisorConfigurado_retornaFalse() {
+        JwtTokenProvider estricto = new JwtTokenProvider("01234567890123456789012345678901",
+                keycloakKeyResolver, "https://kc.test/realms/piedrazul");
+
+        String token = tokenKeycloak(null, List.of("ADMIN"));
+
+        assertThat(estricto.validateToken(token)).isFalse();
+    }
+
     @Test
     void validateToken_conTokenExpirado_retornaFalse() {
         Date now = new Date();

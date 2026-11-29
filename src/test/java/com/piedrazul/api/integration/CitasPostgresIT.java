@@ -21,6 +21,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
+
+import com.piedrazul.api.iam.provider.IdentityProvider;
 
 import com.jayway.jsonpath.JsonPath;
 
@@ -47,6 +50,13 @@ class CitasPostgresIT {
             return JsonPath.read(cuerpo, ruta).toString();
         }
     }
+
+    /**
+     * Keycloak es un sistema externo: aquí se sustituye por un doble para que el registro de
+     * pacientes no dependa de que haya un servidor de identidad disponible en la prueba.
+     */
+    @MockitoBean
+    private IdentityProvider identityProvider;
 
     @Value("${local.server.port}")
     private int puerto;

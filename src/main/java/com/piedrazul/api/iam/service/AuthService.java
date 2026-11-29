@@ -10,6 +10,7 @@ import com.piedrazul.api.iam.domain.User;
 import com.piedrazul.api.iam.dto.LoginRequest;
 import com.piedrazul.api.iam.dto.TokenResponse;
 import com.piedrazul.api.iam.exception.AuthException;
+import com.piedrazul.api.iam.provider.IdentityProvider;
 import com.piedrazul.api.iam.provider.PasswordHasher;
 import com.piedrazul.api.iam.provider.TokenProvider;
 import com.piedrazul.api.iam.repository.UserRepository;
@@ -38,13 +39,16 @@ public class AuthService {
     private final UserRepository userRepository;
     private final PasswordHasher passwordHasher;
     private final TokenProvider tokenProvider;
+    private final IdentityProvider identityProvider;
 
     public AuthService(UserRepository userRepository,
             PasswordHasher passwordHasher,
-            TokenProvider tokenProvider) {
+            TokenProvider tokenProvider,
+            IdentityProvider identityProvider) {
         this.userRepository = userRepository;
         this.passwordHasher = passwordHasher;
         this.tokenProvider = tokenProvider;
+        this.identityProvider = identityProvider;
     }
 
     /**
@@ -57,19 +61,7 @@ public class AuthService {
      * login().
      */
     public void registerPatient(User user, String confirmPassword) {
-        if (userRepository.existsByEmail(user.getEmail())) {
-            throw new AuthException("El correo ya se encuentra registrado");
-        }
-
-        if (!user.getPassword().equals(confirmPassword)) {
-            throw new AuthException(PASSWORDS_DO_NOT_MATCH_MESSAGE);
-        }
-
-        user.setId(UUID.randomUUID().toString());
-        user.setRole(RoleEnum.PATIENT);
-        user.setPassword(passwordHasher.hash(user.getPassword()));
-
-        userRepository.save(user);
+        registrar(user, confirmPassword, RoleEnum.PATIENT);
     }
 
     /**
@@ -97,16 +89,37 @@ public class AuthService {
     }
 
     public void registerTherapist(User user, String confirmPassword) {
+        registrar(user, confirmPassword, RoleEnum.THERAPIST);
+    }
+
+    /**
+     * Alta de un usuario: la cuenta (credenciales y rol) se crea en Keycloak y
+     * el perfil (cedula, telefono, etc.) se guarda en la base local. Si falla
+     * el guardado local, se deshace la cuenta creada en Keycloak para no dejar
+     * usuarios huerfanos.
+     */
+    private void registrar(User user, String confirmPassword, RoleEnum role) {
         if (userRepository.existsByEmail(user.getEmail())) {
             throw new AuthException("El correo ya se encuentra registrado");
         }
+
         if (!user.getPassword().equals(confirmPassword)) {
             throw new AuthException(PASSWORDS_DO_NOT_MATCH_MESSAGE);
         }
-        user.setId(UUID.randomUUID().toString());
-        user.setRole(RoleEnum.THERAPIST);
-        user.setPassword(passwordHasher.hash(user.getPassword()));
-        userRepository.save(user);
+
+        String contrasenaPlana = user.getPassword();
+        String keycloakId = identityProvider.createUser(
+                user.getEmail(), user.getNombreCompleto(), contrasenaPlana, role);
+
+        try {
+            user.setId(UUID.randomUUID().toString());
+            user.setRole(role);
+            user.setPassword(passwordHasher.hash(contrasenaPlana));
+            userRepository.save(user);
+        } catch (RuntimeException e) {
+            identityProvider.deleteUser(keycloakId);
+            throw e;
+        }
     }
 
 }
