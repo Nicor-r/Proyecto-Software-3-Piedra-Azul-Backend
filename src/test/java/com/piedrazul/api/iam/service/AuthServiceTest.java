@@ -24,6 +24,7 @@ import com.piedrazul.api.iam.domain.User;
 import com.piedrazul.api.iam.dto.LoginRequest;
 import com.piedrazul.api.iam.dto.TokenResponse;
 import com.piedrazul.api.iam.exception.AuthException;
+import com.piedrazul.api.iam.provider.IdentityProvider;
 import com.piedrazul.api.iam.provider.PasswordHasher;
 import com.piedrazul.api.iam.provider.TokenProvider;
 import com.piedrazul.api.iam.repository.UserRepository;
@@ -43,11 +44,14 @@ class AuthServiceTest {
     @Mock
     private TokenProvider tokenProvider;
 
+    @Mock
+    private IdentityProvider identityProvider;
+
     private AuthService authService;
 
     @BeforeEach
     void setUp() {
-        authService = new AuthService(userRepository, passwordHasher, tokenProvider);
+        authService = new AuthService(userRepository, passwordHasher, tokenProvider, identityProvider);
     }
 
     // ===================== registerPatient() =====================
@@ -195,6 +199,82 @@ class AuthServiceTest {
         User savedUser = userCaptor.getValue();
         assertThat(savedUser.getPassword()).isEqualTo("hashedPassword123");
         assertThat(savedUser.getPassword()).isNotEqualTo("rawPassword123");
+    }
+
+    // ===================== registro en Keycloak =====================
+
+    @Test
+    void registerPatient_creaLaCuentaEnKeycloakConRolPatientYContrasenaPlana() {
+        User newUser = new User(null, "Ana Torres", "nuevo@test.com", "123456789", "3001234567",
+                "rawPassword123", null);
+        when(userRepository.existsByEmail("nuevo@test.com")).thenReturn(false);
+        when(passwordHasher.hash("rawPassword123")).thenReturn("hashedPassword123");
+
+        authService.registerPatient(newUser, "rawPassword123");
+
+        verify(identityProvider).createUser("nuevo@test.com", "Ana Torres", "rawPassword123", RoleEnum.PATIENT);
+    }
+
+    @Test
+    void registerPatient_correoYaRegistrado_noCreaCuentaEnKeycloak() {
+        User newUser = new User(null, "Ana Torres", "existente@test.com", "123456789", "3001234567",
+                "rawPassword123", null);
+        when(userRepository.existsByEmail("existente@test.com")).thenReturn(true);
+
+        assertThrows(AuthException.class, () -> authService.registerPatient(newUser, "rawPassword123"));
+
+        verify(identityProvider, never()).createUser(anyString(), anyString(), anyString(), any());
+    }
+
+    @Test
+    void registerPatient_contrasenasDiferentes_noCreaCuentaEnKeycloak() {
+        User newUser = new User(null, "Ana Torres", "nuevo@test.com", "123456789", "3001234567",
+                "rawPassword123", null);
+        when(userRepository.existsByEmail("nuevo@test.com")).thenReturn(false);
+
+        assertThrows(AuthException.class, () -> authService.registerPatient(newUser, "otraClave"));
+
+        verify(identityProvider, never()).createUser(anyString(), anyString(), anyString(), any());
+    }
+
+    @Test
+    void registerPatient_siKeycloakRechazaElCorreo_noGuardaElPerfilLocal() {
+        User newUser = new User(null, "Ana Torres", "nuevo@test.com", "123456789", "3001234567",
+                "rawPassword123", null);
+        when(userRepository.existsByEmail("nuevo@test.com")).thenReturn(false);
+        when(identityProvider.createUser(anyString(), anyString(), anyString(), any()))
+                .thenThrow(new AuthException("El correo ya se encuentra registrado"));
+
+        assertThrows(AuthException.class, () -> authService.registerPatient(newUser, "rawPassword123"));
+
+        verify(userRepository, never()).save(any(User.class));
+    }
+
+    @Test
+    void registerPatient_siFallaElGuardadoLocal_eliminaLaCuentaCreadaEnKeycloak() {
+        User newUser = new User(null, "Ana Torres", "nuevo@test.com", "123456789", "3001234567",
+                "rawPassword123", null);
+        when(userRepository.existsByEmail("nuevo@test.com")).thenReturn(false);
+        when(identityProvider.createUser(anyString(), anyString(), anyString(), any())).thenReturn("kc-id-1");
+        when(passwordHasher.hash("rawPassword123")).thenReturn("hashedPassword123");
+        org.mockito.Mockito.doThrow(new IllegalStateException("fallo de base de datos"))
+                .when(userRepository).save(any(User.class));
+
+        assertThrows(IllegalStateException.class, () -> authService.registerPatient(newUser, "rawPassword123"));
+
+        verify(identityProvider).deleteUser("kc-id-1");
+    }
+
+    @Test
+    void registerTherapist_creaLaCuentaEnKeycloakConRolTherapist() {
+        User newUser = new User(null, "Luis Pérez", "terapeuta@test.com", "987654321", "3009876543",
+                "rawPassword123", null);
+        when(userRepository.existsByEmail("terapeuta@test.com")).thenReturn(false);
+        when(passwordHasher.hash("rawPassword123")).thenReturn("hashedPassword123");
+
+        authService.registerTherapist(newUser, "rawPassword123");
+
+        verify(identityProvider).createUser("terapeuta@test.com", "Luis Pérez", "rawPassword123", RoleEnum.THERAPIST);
     }
 
     // ===================== login() =====================
