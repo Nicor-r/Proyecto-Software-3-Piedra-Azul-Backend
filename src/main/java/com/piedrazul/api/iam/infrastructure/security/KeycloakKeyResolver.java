@@ -28,6 +28,8 @@ public class KeycloakKeyResolver {
 
     private static final Logger log = LoggerFactory.getLogger(KeycloakKeyResolver.class);
 
+    private static final int MAX_INTENTOS_JWKS = 2;
+
     private final String jwksUrl;
     private final HttpClient httpClient;
     private final Map<String, Key> keyCache = new ConcurrentHashMap<>();
@@ -74,10 +76,20 @@ public class KeycloakKeyResolver {
             return;
         }
 
+        // Keycloak en el plan gratuito puede responder lento al despertar: se reintenta una vez.
+        for (int intento = 1; intento <= MAX_INTENTOS_JWKS; intento++) {
+            if (descargarLlaves()) {
+                return;
+            }
+        }
+    }
+
+    /** Devuelve true si se pudo leer el JWKS (aunque no traiga llaves nuevas). */
+    private boolean descargarLlaves() {
         try {
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(jwksUrl))
-                    .timeout(Duration.ofSeconds(3))
+                    .timeout(Duration.ofSeconds(10))
                     .GET()
                     .build();
 
@@ -91,12 +103,17 @@ public class KeycloakKeyResolver {
                     }
                 }
                 log.debug("Se cargaron {} llaves públicas desde Keycloak JWKS", jwkSet.getKeys().size());
-            } else {
-                log.warn("Respuesta no exitosa al obtener JWKS de Keycloak (HTTP {}): {}",
-                        response.statusCode(), response.body());
+                return true;
             }
+            log.warn("Respuesta no exitosa al obtener JWKS de Keycloak (HTTP {}): {}",
+                    response.statusCode(), response.body());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            log.warn("Se interrumpió la lectura del JWKS de Keycloak");
+            return true;
         } catch (Exception e) {
             log.warn("No fue posible contactar a Keycloak en {}: {}", jwksUrl, e.getMessage());
         }
+        return false;
     }
 }
