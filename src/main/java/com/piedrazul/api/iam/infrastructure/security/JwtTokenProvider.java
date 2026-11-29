@@ -18,6 +18,7 @@ import com.piedrazul.api.iam.provider.TokenProvider;
 
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
+import io.jsonwebtoken.Jws;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.Locator;
 import io.jsonwebtoken.security.Keys;
@@ -29,12 +30,19 @@ public class JwtTokenProvider implements TokenProvider {
 
     private final SecretKey secretKey;
     private final KeycloakKeyResolver keycloakKeyResolver;
+    private final String issuer;
 
     @Autowired
     public JwtTokenProvider(@Value("${jwt.secret}") String jwtSecret,
-                            KeycloakKeyResolver keycloakKeyResolver) {
+                            KeycloakKeyResolver keycloakKeyResolver,
+                            @Value("${app.keycloak.issuer:}") String issuer) {
         this.secretKey = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
         this.keycloakKeyResolver = keycloakKeyResolver;
+        this.issuer = issuer == null ? "" : issuer;
+    }
+
+    public JwtTokenProvider(String jwtSecret, KeycloakKeyResolver keycloakKeyResolver) {
+        this(jwtSecret, keycloakKeyResolver, "");
     }
 
     public JwtTokenProvider(String jwtSecret) {
@@ -130,6 +138,12 @@ public class JwtTokenProvider implements TokenProvider {
         if (roles.contains("AGENDADOR") || roles.contains("agendador")) {
             return RoleEnum.AGENDADOR;
         }
+        if (roles.contains("MEDICO") || roles.contains("medico")) {
+            return RoleEnum.MEDICO;
+        }
+        if (roles.contains("THERAPIST") || roles.contains("therapist") || roles.contains("TERAPISTA") || roles.contains("terapista")) {
+            return RoleEnum.THERAPIST;
+        }
         if (roles.contains("PATIENT") || roles.contains("patient") || roles.contains("PACIENTE") || roles.contains("paciente")) {
             return RoleEnum.PATIENT;
         }
@@ -149,10 +163,17 @@ public class JwtTokenProvider implements TokenProvider {
             return secretKey;
         };
 
-        return Jwts.parser()
+        Jws<Claims> jws = Jwts.parser()
                 .keyLocator(keyLocator)
                 .build()
-                .parseSignedClaims(token)
-                .getPayload();
+                .parseSignedClaims(token);
+        Claims claims = jws.getPayload();
+
+        // Los tokens de Keycloak (firma RS*) deben venir del emisor configurado.
+        String alg = jws.getHeader().getAlgorithm();
+        if (alg != null && alg.startsWith("RS") && !issuer.isBlank() && !issuer.equals(claims.getIssuer())) {
+            throw new JwtException("Emisor del token no reconocido");
+        }
+        return claims;
     }
 }
