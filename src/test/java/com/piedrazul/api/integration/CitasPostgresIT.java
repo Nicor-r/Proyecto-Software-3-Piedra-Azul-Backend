@@ -250,6 +250,20 @@ class CitasPostgresIT {
     }
 
     @Test
+    void listadoYExportacionDeCitas_exigenSesionYRolDePersonal() throws Exception {
+        String exportar = "/api/citas/exportar-agendador?medicoId=" + MEDICO + "&fecha=" + fechaLejana;
+
+        // Sin token: antes de este control cualquiera podia leer todas las citas y los datos de los pacientes
+        assertThat(enviar("GET", "/api/citas", null, null).status()).isEqualTo(401);
+        assertThat(enviar("GET", exportar, null, null).status()).isEqualTo(401);
+
+        // Con sesion de paciente: no es personal de la clinica
+        String paciente = tokenPaciente();
+        assertThat(enviar("GET", "/api/citas", paciente, null).status()).isEqualTo(403);
+        assertThat(enviar("GET", exportar, paciente, null).status()).isEqualTo(403);
+    }
+
+    @Test
     void soloUnPacientePuedeCancelar_elAdminRecibe403() throws Exception {
         String id = agendarOk(tokenPaciente(), fechaLejana, "11:30");
 
