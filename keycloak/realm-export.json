@@ -1,0 +1,225 @@
+{
+  "realm": "piedrazul",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "roles": {
+    "realm": [
+      {
+        "name": "PATIENT",
+        "description": "Paciente que agenda y consulta sus citas"
+      },
+      {
+        "name": "MEDICO",
+        "description": "Médico que consulta historial y reportes"
+      },
+      {
+        "name": "THERAPIST",
+        "description": "Terapista que consulta historial, exporta citas y reportes"
+      },
+      {
+        "name": "ADMIN",
+        "description": "Administrador del sistema"
+      },
+      {
+        "name": "AGENDADOR",
+        "description": "Personal agendador de citas"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "piedrazul-api",
+      "name": "Piedra Azul Frontend",
+      "enabled": true,
+      "publicClient": true,
+      "protocol": "openid-connect",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": true,
+      "redirectUris": [
+        "http://localhost:4200/*"
+      ],
+      "webOrigins": [
+        "http://localhost:4200",
+        "+"
+      ],
+      "attributes": {
+        "post.logout.redirect.uris": "http://localhost:4200/*"
+      },
+      "protocolMappers": [
+        {
+          "name": "realm-roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "multivalued": "true",
+            "userinfo.token.claim": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "claim.name": "realm_access.roles",
+            "jsonType.label": "String"
+          }
+        },
+        {
+          "name": "email",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-property-mapper",
+          "consentRequired": false,
+          "config": {
+            "userinfo.token.claim": "true",
+            "user.attribute": "email",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "claim.name": "email",
+            "jsonType.label": "String"
+          }
+        },
+        {
+          "name": "preferred_username",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-property-mapper",
+          "consentRequired": false,
+          "config": {
+            "userinfo.token.claim": "true",
+            "user.attribute": "username",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "claim.name": "preferred_username",
+            "jsonType.label": "String"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "piedrazul-backend",
+      "name": "Piedra Azul Backend Service Account",
+      "enabled": true,
+      "publicClient": false,
+      "protocol": "openid-connect",
+      "clientAuthenticatorType": "client-secret",
+      "secret": "piedrazul-backend-dev-secret",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "fullScopeAllowed": true
+    }
+  ],
+  "users": [
+    {
+      "username": "service-account-piedrazul-backend",
+      "enabled": true,
+      "serviceAccountClientId": "piedrazul-backend",
+      "clientRoles": {
+        "realm-management": [
+          "manage-users",
+          "view-users",
+          "query-users",
+          "view-realm",
+          "manage-realm"
+        ]
+      }
+    },
+    {
+      "username": "paciente@test.com",
+      "email": "paciente@test.com",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Paciente",
+      "lastName": "Test",
+      "requiredActions": [],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "123456",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "PATIENT"
+      ]
+    },
+    {
+      "username": "admin@piedrazul.com",
+      "email": "admin@piedrazul.com",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Administrador",
+      "lastName": "Piedra Azul",
+      "requiredActions": [],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "admin123",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "ADMIN"
+      ]
+    },
+    {
+      "username": "agendador@piedrazul.com",
+      "email": "agendador@piedrazul.com",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Luisa",
+      "lastName": "Agendador",
+      "requiredActions": [],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "agendador123",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "AGENDADOR"
+      ]
+    },
+    {
+      "username": "medico@piedrazul.com",
+      "email": "medico@piedrazul.com",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Dra. Ibis",
+      "lastName": "González",
+      "requiredActions": [],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "medico123",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "MEDICO"
+      ]
+    },
+    {
+      "username": "terapista1@piedrazul.com",
+      "email": "terapista1@piedrazul.com",
+      "emailVerified": true,
+      "enabled": true,
+      "firstName": "Dra. Ana",
+      "lastName": "Terapista",
+      "requiredActions": [],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "123456",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "THERAPIST"
+      ]
+    }
+  ]
+}

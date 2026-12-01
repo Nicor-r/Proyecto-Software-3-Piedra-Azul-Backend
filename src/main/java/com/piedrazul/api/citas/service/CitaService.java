@@ -130,6 +130,8 @@ public class CitaService {
                     "La franja " + request.getHora() + " del " + request.getFecha() + " ya está ocupada");
         }
 
+        validarLimitesPaciente(pacienteId, request.getMedicoId(), request.getFecha());
+
         Cita nuevaCita = new Cita(
                 pacienteId,
                 request.getMedicoId(),
@@ -299,6 +301,34 @@ public class CitaService {
 
         if (request.getFecha().isEqual(LocalDate.now()) && request.getHora().isBefore(LocalTime.now())) {
             throw new IllegalArgumentException("No se pueden agendar citas en horas pasadas");
+        }
+    }
+
+    /**
+     * Valida las reglas de negocio CR-05 para el paciente:
+     * máximo {@value Cita#MAX_CITAS_ACTIVAS} citas activas y no más de una cita vigente
+     * en la misma fecha con el mismo médico/terapista.
+     */
+    private void validarLimitesPaciente(String pacienteId, String medicoId, LocalDate fecha) {
+        List<Cita> citasPaciente = citaRepository.findByPacienteId(pacienteId);
+        if (citasPaciente == null || citasPaciente.isEmpty()) {
+            return;
+        }
+
+        LocalDate hoy = LocalDate.now();
+        long citasActivas = citasPaciente.stream()
+                .filter(cita -> cita.esActivaEn(hoy))
+                .count();
+        if (citasActivas >= Cita.MAX_CITAS_ACTIVAS) {
+            throw new IllegalArgumentException(
+                    "El paciente ya tiene el límite de " + Cita.MAX_CITAS_ACTIVAS + " citas activas permitidas");
+        }
+
+        boolean tieneCitaMismoDiaYMedico = citasPaciente.stream()
+                .anyMatch(cita -> cita.esVigenteConMedicoEnFecha(medicoId, fecha));
+        if (tieneCitaMismoDiaYMedico) {
+            throw new IllegalArgumentException(
+                    "El paciente ya tiene una cita con este médico en esta fecha");
         }
     }
 

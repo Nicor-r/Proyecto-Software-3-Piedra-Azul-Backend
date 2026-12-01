@@ -14,8 +14,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import static org.mockito.ArgumentMatchers.any;
-import org.mockito.Mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.piedrazul.api.citas.domain.Cita;
@@ -331,5 +333,115 @@ class CitaServiceTest {
                         "Dra. Ana Terapista - Terapia Física",
                         "Dr. Luis Perez",
                         "desconocido-99");
+    }
+
+    @Test
+    void agendarCita_pacienteConUnaCitaActiva_permiteAgendar() {
+        LocalTime hora = LocalTime.of(10, 0);
+        prepararMedicoYFranjaDisponibles(MEDICO_ID, FECHA_FUTURA, hora);
+        Cita citaExistente = new Cita(PACIENTE_ID, "doc-2", FECHA_FUTURA.plusDays(1), LocalTime.of(8, 0), EstadoCita.CONFIRMADA);
+        when(citaRepository.findByPacienteId(PACIENTE_ID)).thenReturn(List.of(citaExistente));
+
+        Cita guardada = new Cita(PACIENTE_ID, MEDICO_ID, FECHA_FUTURA, hora, EstadoCita.PENDIENTE);
+        guardada.setId(21L);
+        when(citaRepository.save(any(Cita.class))).thenReturn(guardada);
+
+        CitaDTO dto = service.agendarCita(new AgendarCitaRequest(MEDICO_ID, FECHA_FUTURA, hora), PACIENTE_ID);
+
+        assertThat(dto.getId()).isEqualTo(21L);
+        verify(citaRepository).save(any(Cita.class));
+    }
+
+    @Test
+    void agendarCita_pacienteConDosCitasActivasEnElFuturo_lanzaExcepcion() {
+        LocalTime hora = LocalTime.of(10, 0);
+        prepararMedicoYFranjaDisponibles(MEDICO_ID, FECHA_FUTURA, hora);
+        Cita activa1 = new Cita(PACIENTE_ID, "doc-2", LocalDate.now(), LocalTime.of(23, 0), EstadoCita.PENDIENTE);
+        Cita activa2 = new Cita(PACIENTE_ID, "doc-3", FECHA_FUTURA.plusDays(2), LocalTime.of(11, 0), EstadoCita.CONFIRMADA);
+        when(citaRepository.findByPacienteId(PACIENTE_ID)).thenReturn(List.of(activa1, activa2));
+
+        AgendarCitaRequest request = new AgendarCitaRequest(MEDICO_ID, FECHA_FUTURA, hora);
+
+        assertThatThrownBy(() -> service.agendarCita(request, PACIENTE_ID))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("El paciente ya tiene el límite de 2 citas activas permitidas");
+
+        verify(citaRepository, never()).save(any(Cita.class));
+    }
+
+    @Test
+    void agendarCita_pacienteConDosCitasUnaCancelada_permiteAgendar() {
+        LocalTime hora = LocalTime.of(10, 0);
+        prepararMedicoYFranjaDisponibles(MEDICO_ID, FECHA_FUTURA, hora);
+        Cita activa = new Cita(PACIENTE_ID, "doc-2", FECHA_FUTURA.plusDays(1), LocalTime.of(9, 0), EstadoCita.CONFIRMADA);
+        Cita canceladaMismoDiaYMedico = new Cita(PACIENTE_ID, MEDICO_ID, FECHA_FUTURA, LocalTime.of(8, 0), EstadoCita.CANCELADA);
+        when(citaRepository.findByPacienteId(PACIENTE_ID)).thenReturn(List.of(activa, canceladaMismoDiaYMedico));
+
+        Cita guardada = new Cita(PACIENTE_ID, MEDICO_ID, FECHA_FUTURA, hora, EstadoCita.PENDIENTE);
+        guardada.setId(22L);
+        when(citaRepository.save(any(Cita.class))).thenReturn(guardada);
+
+        CitaDTO dto = service.agendarCita(new AgendarCitaRequest(MEDICO_ID, FECHA_FUTURA, hora), PACIENTE_ID);
+
+        assertThat(dto.getId()).isEqualTo(22L);
+        verify(citaRepository).save(any(Cita.class));
+    }
+
+    @Test
+    void agendarCita_pacienteConDosCitasUnaEnElPasado_permiteAgendar() {
+        LocalTime hora = LocalTime.of(10, 0);
+        prepararMedicoYFranjaDisponibles(MEDICO_ID, FECHA_FUTURA, hora);
+        Cita activa = new Cita(PACIENTE_ID, "doc-2", FECHA_FUTURA.plusDays(1), LocalTime.of(9, 0), EstadoCita.PENDIENTE);
+        Cita pasada = new Cita(PACIENTE_ID, MEDICO_ID, LocalDate.now().minusDays(1), LocalTime.of(8, 0), EstadoCita.COMPLETADA);
+        when(citaRepository.findByPacienteId(PACIENTE_ID)).thenReturn(List.of(activa, pasada));
+
+        Cita guardada = new Cita(PACIENTE_ID, MEDICO_ID, FECHA_FUTURA, hora, EstadoCita.PENDIENTE);
+        guardada.setId(23L);
+        when(citaRepository.save(any(Cita.class))).thenReturn(guardada);
+
+        CitaDTO dto = service.agendarCita(new AgendarCitaRequest(MEDICO_ID, FECHA_FUTURA, hora), PACIENTE_ID);
+
+        assertThat(dto.getId()).isEqualTo(23L);
+        verify(citaRepository).save(any(Cita.class));
+    }
+
+    @Test
+    void agendarCita_mismoDiaYMismoMedico_lanzaExcepcion() {
+        LocalTime hora = LocalTime.of(10, 0);
+        prepararMedicoYFranjaDisponibles(MEDICO_ID, FECHA_FUTURA, hora);
+        Cita citaMismoMedico = new Cita(PACIENTE_ID, MEDICO_ID, FECHA_FUTURA, LocalTime.of(8, 0), EstadoCita.CONFIRMADA);
+        when(citaRepository.findByPacienteId(PACIENTE_ID)).thenReturn(List.of(citaMismoMedico));
+
+        AgendarCitaRequest request = new AgendarCitaRequest(MEDICO_ID, FECHA_FUTURA, hora);
+
+        assertThatThrownBy(() -> service.agendarCita(request, PACIENTE_ID))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("El paciente ya tiene una cita con este médico en esta fecha");
+
+        verify(citaRepository, never()).save(any(Cita.class));
+    }
+
+    @Test
+    void agendarCita_mismoDiaYMedicoDiferente_permiteAgendar() {
+        LocalTime hora = LocalTime.of(10, 0);
+        prepararMedicoYFranjaDisponibles(MEDICO_ID, FECHA_FUTURA, hora);
+        Cita citaOtroMedico = new Cita(PACIENTE_ID, "doc-2", FECHA_FUTURA, LocalTime.of(8, 0), EstadoCita.CONFIRMADA);
+        when(citaRepository.findByPacienteId(PACIENTE_ID)).thenReturn(List.of(citaOtroMedico));
+
+        Cita guardada = new Cita(PACIENTE_ID, MEDICO_ID, FECHA_FUTURA, hora, EstadoCita.PENDIENTE);
+        guardada.setId(24L);
+        when(citaRepository.save(any(Cita.class))).thenReturn(guardada);
+
+        CitaDTO dto = service.agendarCita(new AgendarCitaRequest(MEDICO_ID, FECHA_FUTURA, hora), PACIENTE_ID);
+
+        assertThat(dto.getId()).isEqualTo(24L);
+        verify(citaRepository).save(any(Cita.class));
+    }
+
+    private void prepararMedicoYFranjaDisponibles(String medicoId, LocalDate fecha, LocalTime hora) {
+        when(doctorRepository.findById(medicoId)).thenReturn(Optional.of(DOCTOR_ACTIVO));
+        when(configuracionAgendaRepository.findByDoctorId(medicoId)).thenReturn(Optional.empty());
+        when(citaRepository.existsByMedicoIdAndFechaAndHoraAndEstadoNot(medicoId, fecha, hora, EstadoCita.CANCELADA))
+                .thenReturn(false);
     }
 }

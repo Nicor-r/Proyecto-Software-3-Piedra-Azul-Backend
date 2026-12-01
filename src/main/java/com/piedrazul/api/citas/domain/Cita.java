@@ -59,6 +59,32 @@ public class Cita {
     /** Días mínimos de anticipación exigidos para cancelar una cita. */
     public static final int DIAS_MINIMOS_CANCELACION = 2;
 
+    /** Límite máximo de citas activas permitidas por paciente (CR-05). */
+    public static final int MAX_CITAS_ACTIVAS = 2;
+
+    /**
+     * Indica si la cita se considera activa respecto a {@code fechaReferencia}:
+     * su fecha es igual o posterior y no está cancelada (CR-05).
+     */
+    public boolean esActivaEn(LocalDate fechaReferencia) {
+        return fecha != null
+                && fechaReferencia != null
+                && !fecha.isBefore(fechaReferencia)
+                && estado != EstadoCita.CANCELADA;
+    }
+
+    /**
+     * Indica si la cita corresponde a una reserva vigente (no cancelada)
+     * con el médico/terapista y fecha indicados (CR-05).
+     */
+    public boolean esVigenteConMedicoEnFecha(String medicoId, LocalDate fecha) {
+        return estado != EstadoCita.CANCELADA
+                && medicoId != null
+                && fecha != null
+                && medicoId.equals(this.medicoId)
+                && fecha.equals(this.fecha);
+    }
+
     /**
      * Cancela la cita si cumple las reglas de negocio (RF6):
      * la justificación es obligatoria, la cita no debe estar ya cancelada ni completada
