@@ -2,11 +2,12 @@
 
 API REST para la gestion de citas medicas de Piedra Azul. Esta aplicacion esta
 desarrollada con **Java 17**, **Spring Boot 4.1.1** y **Maven**; persiste los
-datos en PostgreSQL.
+perfiles y las citas en PostgreSQL, y utiliza **Keycloak** para la gestion de
+identidades.
 
 ## Funcionalidades
 
-- Registro e inicio de sesion de pacientes y terapistas, con tokens JWT.
+- Registro de pacientes y terapistas en Keycloak e inicio de sesion con tokens JWT.
 - Consulta de disponibilidad, reserva, cancelacion e historial de citas.
 - Administracion de medicos y configuraciones de agenda.
 - Consultas de historial de pacientes y exportacion de citas e informes CSV.
@@ -32,17 +33,33 @@ variables antes de iniciar la aplicacion:
 | `DB_PASSWORD` | Contrasena de la base de datos. Debe estar definida. |
 | `JWT_SECRET` | Secreto para firmar tokens JWT; usa un valor aleatorio de al menos 32 bytes. |
 | `APP_CORS_ALLOWED_ORIGIN` | Origen permitido para el frontend. Por defecto: `http://localhost:4200`. |
+| `APP_KEYCLOAK_ADMIN_URL` | URL base de Keycloak, por ejemplo `http://localhost:8180`. Es obligatoria. |
+| `APP_KEYCLOAK_REALM` | Realm de Piedra Azul. Es obligatorio. |
+| `APP_KEYCLOAK_ADMIN_CLIENT_ID` | ID del cliente confidencial usado por el backend. Es obligatorio. |
+| `APP_KEYCLOAK_ADMIN_CLIENT_SECRET` | Secreto del cliente de servicio de Keycloak. Es obligatorio. |
+| `APP_KEYCLOAK_ISSUER` | Emisor esperado para tokens firmados por Keycloak. Opcional; si se configura, debe coincidir con el claim `iss`. |
+| `APP_KEYCLOAK_JWKS_URL` | URL JWKS para validar tokens de Keycloak. Por defecto: `http://localhost:8180/realms/piedrazul/protocol/openid-connect/certs`. |
 
 En PowerShell, por ejemplo:
 
 ```powershell
 $env:DB_PASSWORD = "tu-contrasena-local"
 $env:JWT_SECRET = "reemplaza-con-un-secreto-aleatorio-de-32-bytes-o-mas"
+$env:APP_KEYCLOAK_ADMIN_URL = "http://localhost:8180"
+$env:APP_KEYCLOAK_REALM = "piedrazul"
+$env:APP_KEYCLOAK_ADMIN_CLIENT_ID = "piedrazul-backend"
+$env:APP_KEYCLOAK_ADMIN_CLIENT_SECRET = "secreto-del-cliente"
 ```
 
-Spring Boot usa `spring.jpa.hibernate.ddl-auto=update` en la configuracion actual
-para actualizar el esquema al iniciar. El registro de SQL tambien esta activado;
-revisa estas opciones antes de desplegar en produccion.
+El realm debe existir en Keycloak, junto con los roles utilizados por la
+aplicacion (`PATIENT`, `THERAPIST`, `MEDICO`, `AGENDADOR` y `ADMIN`). El cliente
+confidencial del backend necesita permisos de servicio para crear usuarios y
+asignar roles del realm. El registro crea la cuenta en Keycloak y guarda el
+perfil en PostgreSQL.
+
+Spring Boot usa `spring.jpa.hibernate.ddl-auto=update` para actualizar el
+esquema al iniciar. Antes de desplegar en produccion, revisa esta opcion y
+configura secretos y endpoints de Keycloak mediante un gestor seguro.
 
 ## Ejecutar
 
@@ -79,6 +96,7 @@ el token de acceso en la cabecera `Authorization: Bearer <token>`.
 | --- | --- |
 | Autenticacion | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/register-therapist` |
 | Citas | `GET /api/citas/disponibles`, `POST /api/citas/agendar`, `GET /api/citas/mis-citas`, `PUT /api/citas/{id}/cancelar` |
+| Listado administrativo de citas | `GET /api/citas`, `GET /api/citas/exportar-agendador` |
 | Medicos | `GET/POST /api/admin/doctors`, `GET/POST /api/doctores` |
 | Agenda | `PUT /api/admin/schedule-config`, `GET /api/admin/schedule-config/{doctorId}` |
 | Perfil e historial medico | `GET /api/medico/perfil`, `GET /api/medico/historial`, `GET /api/medico/citas/exportar` |
@@ -86,6 +104,9 @@ el token de acceso en la cabecera `Authorization: Bearer <token>`.
 
 Los endpoints de listado, historial y exportacion aceptan parametros de consulta
 segun el caso, como `fecha`, `medicoId`, `estado` o `anio`.
+El listado completo `GET /api/citas` y su exportacion para agendadores requieren
+un token con rol `AGENDADOR` o `ADMIN`. `GET /api/citas/exportar` requiere el rol
+`THERAPIST` o `ADMIN`.
 
 ## Estructura del codigo
 
