@@ -30,6 +30,7 @@ import org.springframework.web.method.support.ModelAndViewContainer;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.piedrazul.api.citas.domain.EstadoCita;
+import com.piedrazul.api.citas.domain.MotivoCancelacion;
 import com.piedrazul.api.citas.dto.CitaDTO;
 import com.piedrazul.api.citas.exception.CancelacionNoPermitidaException;
 import com.piedrazul.api.citas.exception.GlobalExceptionHandler;
@@ -80,8 +81,10 @@ class CitaControllerCancelarTest {
                 .build();
     }
 
-    private static String json(String motivo) {
-        return "{\"motivo\":" + (motivo == null ? "null" : "\"" + motivo + "\"") + "}";
+    /** Arma el JSON del cuerpo: {"motivo":"...","detalle":"..."} (detalle solo si no es null). */
+    private static String json(String motivo, String detalle) {
+        return "{\"motivo\":\"" + motivo + "\""
+                + (detalle == null ? "" : ",\"detalle\":\"" + detalle + "\"") + "}";
     }
 
     @Test
@@ -90,9 +93,10 @@ class CitaControllerCancelarTest {
                 EstadoCita.CANCELADA);
         dto.setMotivoCancelacion("Viaje");
         dto.setFechaCancelacion(LocalDateTime.of(2026, 11, 22, 10, 0));
-        when(citaService.cancelarCita(7L, PACIENTE, "Viaje")).thenReturn(dto);
+        when(citaService.cancelarCita(7L, PACIENTE, MotivoCancelacion.VIAJE, null)).thenReturn(dto);
 
-        mockMvc.perform(put("/api/citas/7/cancelar").contentType(MediaType.APPLICATION_JSON).content(json("Viaje")))
+        mockMvc.perform(put("/api/citas/7/cancelar").contentType(MediaType.APPLICATION_JSON)
+                .content(json("VIAJE", null)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.id").value(7))
                 .andExpect(jsonPath("$.estado").value("CANCELADA"))
@@ -101,59 +105,78 @@ class CitaControllerCancelarTest {
     }
 
     @Test
-    void cancelar_sinMotivo_retorna400SinLlamarAlServicio() throws Exception {
-        mockMvc.perform(put("/api/citas/7/cancelar").contentType(MediaType.APPLICATION_JSON).content(json("  ")))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("justificación")));
+    void cancelar_motivoOtroConDetalle_pasaElDetalleAlServicio() throws Exception {
+        CitaDTO dto = new CitaDTO(7L, PACIENTE, "doc-1", LocalDate.of(2026, 12, 1), LocalTime.of(9, 0),
+                EstadoCita.CANCELADA);
+        when(citaService.cancelarCita(7L, PACIENTE, MotivoCancelacion.OTRO, "Cambio de ciudad")).thenReturn(dto);
 
-        verify(citaService, never()).cancelarCita(any(), any(), any());
-    }
-
-    @Test
-    void cancelar_motivoNulo_retorna400() throws Exception {
-        mockMvc.perform(put("/api/citas/7/cancelar").contentType(MediaType.APPLICATION_JSON).content(json(null)))
-                .andExpect(status().isBadRequest());
-    }
-
-    @Test
-    void cancelar_motivoMuyLargo_retorna400() throws Exception {
         mockMvc.perform(put("/api/citas/7/cancelar").contentType(MediaType.APPLICATION_JSON)
-                .content(json("x".repeat(501))))
+                .content(json("OTRO", "Cambio de ciudad")))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void cancelar_sinMotivo_retorna400SinLlamarAlServicio() throws Exception {
+        mockMvc.perform(put("/api/citas/7/cancelar").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("motivo")));
+
+        verify(citaService, never()).cancelarCita(any(), any(), any(), any());
+    }
+
+    @Test
+    void cancelar_motivoQueNoEstaEnLaLista_retorna400() throws Exception {
+        mockMvc.perform(put("/api/citas/7/cancelar").contentType(MediaType.APPLICATION_JSON)
+                .content(json("PLAYA", null)))
+                .andExpect(status().isBadRequest());
+
+        verify(citaService, never()).cancelarCita(any(), any(), any(), any());
+    }
+
+    @Test
+    void cancelar_detalleMuyLargo_retorna400() throws Exception {
+        mockMvc.perform(put("/api/citas/7/cancelar").contentType(MediaType.APPLICATION_JSON)
+                .content(json("OTRO", "x".repeat(501))))
                 .andExpect(status().isBadRequest());
     }
 
     @Test
-    void cancelar_reglaDeNegocioIncumplida_retorna400ConMensaje() throws Exception {
-        when(citaService.cancelarCita(eq(7L), eq(PACIENTE), any()))
-                .thenThrow(new CancelacionNoPermitidaException("Solo se puede cancelar una cita con al menos 2 días de anticipación"));
+    void cancelar_fueraDelPlazoVigente_retorna400ConElPlazoEnElMensaje() throws Exception {
+        when(citaService.cancelarCita(eq(7L), eq(PACIENTE), any(), any()))
+                .thenThrow(new CancelacionNoPermitidaException(
+                        "Solo se puede cancelar una cita con al menos 48 horas de anticipación"));
 
-        mockMvc.perform(put("/api/citas/7/cancelar").contentType(MediaType.APPLICATION_JSON).content(json("Imprevisto")))
+        mockMvc.perform(put("/api/citas/7/cancelar").contentType(MediaType.APPLICATION_JSON)
+                .content(json("SALUD", null)))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.status").value(400))
-                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("2 días")));
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("48 horas")));
     }
 
     @Test
     void cancelar_citaDeOtroPaciente_retorna403() throws Exception {
-        when(citaService.cancelarCita(eq(7L), eq(PACIENTE), any()))
+        when(citaService.cancelarCita(eq(7L), eq(PACIENTE), any(), any()))
                 .thenThrow(new ResponseStatusException(HttpStatus.FORBIDDEN, "La cita no pertenece al paciente autenticado"));
 
-        mockMvc.perform(put("/api/citas/7/cancelar").contentType(MediaType.APPLICATION_JSON).content(json("Motivo")))
+        mockMvc.perform(put("/api/citas/7/cancelar").contentType(MediaType.APPLICATION_JSON)
+                .content(json("VIAJE", null)))
                 .andExpect(status().isForbidden());
     }
 
     @Test
     void cancelar_citaInexistente_retorna404() throws Exception {
-        when(citaService.cancelarCita(eq(99L), eq(PACIENTE), any()))
+        when(citaService.cancelarCita(eq(99L), eq(PACIENTE), any(), any()))
                 .thenThrow(new ResponseStatusException(HttpStatus.NOT_FOUND, "No existe la cita"));
 
-        mockMvc.perform(put("/api/citas/99/cancelar").contentType(MediaType.APPLICATION_JSON).content(json("Motivo")))
+        mockMvc.perform(put("/api/citas/99/cancelar").contentType(MediaType.APPLICATION_JSON)
+                .content(json("VIAJE", null)))
                 .andExpect(status().isNotFound());
     }
 
     @Test
     void cancelar_idNoNumerico_retorna400() throws Exception {
-        mockMvc.perform(put("/api/citas/abc/cancelar").contentType(MediaType.APPLICATION_JSON).content(json("Motivo")))
+        mockMvc.perform(put("/api/citas/abc/cancelar").contentType(MediaType.APPLICATION_JSON)
+                .content(json("VIAJE", null)))
                 .andExpect(status().isBadRequest());
     }
 }

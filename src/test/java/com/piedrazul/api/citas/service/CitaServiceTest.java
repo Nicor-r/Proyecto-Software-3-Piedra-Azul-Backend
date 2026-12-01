@@ -58,6 +58,9 @@ class CitaServiceTest {
 
     @Mock
     private SpringDataTerapistaRepository terapistaRepository;
+    
+    @Mock
+    private com.piedrazul.api.scheduling.service.PoliticaCancelacionService politicaCancelacionService;
 
     private CitaService service;
 
@@ -68,7 +71,7 @@ class CitaServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new CitaService(citaRepository, configuracionAgendaRepository, doctorRepository, terapistaRepository, userRepository);
+        service = new CitaService(citaRepository, configuracionAgendaRepository, doctorRepository, terapistaRepository, userRepository, politicaCancelacionService);
     }
 
     @Test

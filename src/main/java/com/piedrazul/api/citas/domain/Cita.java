@@ -45,6 +45,10 @@ public class Cita {
     @Column(name = "fecha_cancelacion")
     private LocalDateTime fechaCancelacion;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "tipo_motivo_cancelacion", length = 20)
+    private MotivoCancelacion tipoMotivoCancelacion;
+
     public Cita() {
     }
 
@@ -55,9 +59,6 @@ public class Cita {
         this.hora = hora;
         this.estado = estado;
     }
-
-    /** Días mínimos de anticipación exigidos para cancelar una cita. */
-    public static final int DIAS_MINIMOS_CANCELACION = 2;
 
     /** Límite máximo de citas activas permitidas por paciente (CR-05). */
     public static final int MAX_CITAS_ACTIVAS = 2;
@@ -86,13 +87,20 @@ public class Cita {
     }
 
     /**
-     * Cancela la cita si cumple las reglas de negocio (RF6):
-     * la justificación es obligatoria, la cita no debe estar ya cancelada ni completada
-     * y debe faltar al menos {@value #DIAS_MINIMOS_CANCELACION} días para su inicio.
+     * Cancela la cita si cumple las reglas de negocio (RF6 + CR-01):
+     * - el motivo se elige de una lista; si es OTRO, el detalle es obligatorio;
+     * - la cita no debe estar ya cancelada ni completada;
+     * - deben faltar al menos {@code horasMinimas} horas para su inicio.
+     * Ese plazo NO está fijo aquí: lo define el administrador y llega como
+     * parámetro.
      */
-    public void cancelar(String motivo, LocalDateTime ahora) {
-        if (motivo == null || motivo.isBlank()) {
-            throw new CancelacionNoPermitidaException("La justificación de la cancelación es obligatoria");
+    public void cancelar(MotivoCancelacion motivo, String detalle, int horasMinimas, LocalDateTime ahora) {
+        if (motivo == null) {
+            throw new CancelacionNoPermitidaException("Debe seleccionar el motivo de la cancelación");
+        }
+        if (motivo.requiereDetalle() && (detalle == null || detalle.isBlank())) {
+            throw new CancelacionNoPermitidaException(
+                    "Si el motivo es «Otro», debe escribir el motivo de la cancelación");
         }
         if (estado == EstadoCita.CANCELADA) {
             throw new CancelacionNoPermitidaException("La cita ya se encuentra cancelada");
@@ -101,13 +109,20 @@ public class Cita {
             throw new CancelacionNoPermitidaException("No se puede cancelar una cita ya completada");
         }
         LocalDateTime inicio = LocalDateTime.of(fecha, hora);
-        if (inicio.isBefore(ahora.plusDays(DIAS_MINIMOS_CANCELACION))) {
+        if (inicio.isBefore(ahora.plusHours(horasMinimas))) {
             throw new CancelacionNoPermitidaException(
-                    "Solo se puede cancelar una cita con al menos " + DIAS_MINIMOS_CANCELACION + " días de anticipación");
+                    "Solo se puede cancelar una cita con al menos " + textoHoras(horasMinimas)
+                            + " de anticipación");
         }
         this.estado = EstadoCita.CANCELADA;
-        this.motivoCancelacion = motivo.trim();
+        this.tipoMotivoCancelacion = motivo;
+        this.motivoCancelacion = motivo.requiereDetalle() ? detalle.trim() : motivo.getEtiqueta();
         this.fechaCancelacion = ahora;
+    }
+
+    /** "1 hora" o "48 horas". */
+    private static String textoHoras(int horas) {
+        return horas == 1 ? "1 hora" : horas + " horas";
     }
 
     // Getters y Setters (sin cambios)
@@ -165,5 +180,9 @@ public class Cita {
 
     public LocalDateTime getFechaCancelacion() {
         return fechaCancelacion;
+    }
+
+    public MotivoCancelacion getTipoMotivoCancelacion() {
+        return tipoMotivoCancelacion;
     }
 }
