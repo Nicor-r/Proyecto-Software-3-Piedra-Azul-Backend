@@ -71,7 +71,9 @@ class CitasPostgresIT {
 
     @BeforeAll
     static void calcularFecha() {
-        LocalDate fecha = LocalDate.now().plusDays(5);
+        // La siembra de datos crea citas de doc-1 hasta 7 días adelante: se parte de 10 días para no chocar con ellas
+        // (con 5 días, los lunes la fecha caía justo en el día sembrado y la prueba fallaba).
+        LocalDate fecha = LocalDate.now().plusDays(10);
         while (fecha.getDayOfWeek() == DayOfWeek.SATURDAY || fecha.getDayOfWeek() == DayOfWeek.SUNDAY) {
             fecha = fecha.plusDays(1);
         }
