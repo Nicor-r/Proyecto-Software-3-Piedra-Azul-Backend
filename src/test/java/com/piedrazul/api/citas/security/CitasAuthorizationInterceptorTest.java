@@ -66,6 +66,60 @@ class CitasAuthorizationInterceptorTest {
                 .isEqualTo(HttpStatus.FORBIDDEN);
     }
 
+    private void assertAccesoPermitido(String ruta, RoleEnum rol) {
+        String token = "token-" + rol.name();
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", ruta);
+        request.addHeader("Authorization", "Bearer " + token);
+        when(tokenProvider.validateToken(token)).thenReturn(true);
+        when(tokenProvider.getRoleFromToken(token)).thenReturn(rol);
+
+        assertThat(interceptor.preHandle(request, new MockHttpServletResponse(), new Object())).isTrue();
+    }
+
+    private void assertAccesoDenegado(String ruta, RoleEnum rol, HttpStatus esperado) {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", ruta);
+        if (rol != null) {
+            String token = "token-" + rol.name();
+            request.addHeader("Authorization", "Bearer " + token);
+            when(tokenProvider.validateToken(token)).thenReturn(true);
+            when(tokenProvider.getRoleFromToken(token)).thenReturn(rol);
+        }
+
+        assertThatThrownBy(() -> interceptor.preHandle(request, new MockHttpServletResponse(), new Object()))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting("statusCode")
+                .isEqualTo(esperado);
+    }
+
+    @Test
+    void preHandle_listadoDeCitasSinToken_retornaUnauthorized() {
+        assertAccesoDenegado("/api/citas", null, HttpStatus.UNAUTHORIZED);
+        assertAccesoDenegado("/api/citas/exportar-agendador", null, HttpStatus.UNAUTHORIZED);
+    }
+
+    @Test
+    void preHandle_listadoDeCitasConAgendadorOAdmin_permiteAcceso() {
+        for (String ruta : new String[] { "/api/citas", "/api/citas/exportar-agendador" }) {
+            assertAccesoPermitido(ruta, RoleEnum.AGENDADOR);
+            assertAccesoPermitido(ruta, RoleEnum.ADMIN);
+        }
+    }
+
+    @Test
+    void preHandle_listadoDeCitasConPacienteMedicoOTerapista_retornaForbidden() {
+        for (String ruta : new String[] { "/api/citas", "/api/citas/exportar-agendador" }) {
+            assertAccesoDenegado(ruta, RoleEnum.PATIENT, HttpStatus.FORBIDDEN);
+            assertAccesoDenegado(ruta, RoleEnum.MEDICO, HttpStatus.FORBIDDEN);
+            assertAccesoDenegado(ruta, RoleEnum.THERAPIST, HttpStatus.FORBIDDEN);
+        }
+    }
+
+    @Test
+    void preHandle_exportarDelTerapistaSigueFuncionandoParaTerapista() {
+        assertAccesoPermitido("/api/citas/exportar", RoleEnum.THERAPIST);
+        assertAccesoDenegado("/api/citas/exportar", RoleEnum.AGENDADOR, HttpStatus.FORBIDDEN);
+    }
+
     @Test
     void preHandle_sinToken_retornaUnauthorized() {
         MockHttpServletRequest request = new MockHttpServletRequest("GET", "/api/citas/pacientes/sugerencias");
