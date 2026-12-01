@@ -71,7 +71,9 @@ class CitasPostgresIT {
 
     @BeforeAll
     static void calcularFecha() {
-        LocalDate fecha = LocalDate.now().plusDays(5);
+        // La siembra de datos crea citas de doc-1 hasta 7 días adelante: se parte de 10 días para no chocar con ellas
+        // (con 5 días, los lunes la fecha caía justo en el día sembrado y la prueba fallaba).
+        LocalDate fecha = LocalDate.now().plusDays(10);
         while (fecha.getDayOfWeek() == DayOfWeek.SATURDAY || fecha.getDayOfWeek() == DayOfWeek.SUNDAY) {
             fecha = fecha.plusDays(1);
         }
@@ -247,6 +249,20 @@ class CitasPostgresIT {
         assertThat(registro.status()).isEqualTo(201);
 
         assertThat(cancelar(login(email, "123456"), id, "No es mi cita").status()).isEqualTo(403);
+    }
+
+    @Test
+    void listadoYExportacionDeCitas_exigenSesionYRolDePersonal() throws Exception {
+        String exportar = "/api/citas/exportar-agendador?medicoId=" + MEDICO + "&fecha=" + fechaLejana;
+
+        // Sin token: antes de este control cualquiera podia leer todas las citas y los datos de los pacientes
+        assertThat(enviar("GET", "/api/citas", null, null).status()).isEqualTo(401);
+        assertThat(enviar("GET", exportar, null, null).status()).isEqualTo(401);
+
+        // Con sesion de paciente: no es personal de la clinica
+        String paciente = tokenPaciente();
+        assertThat(enviar("GET", "/api/citas", paciente, null).status()).isEqualTo(403);
+        assertThat(enviar("GET", exportar, paciente, null).status()).isEqualTo(403);
     }
 
     @Test

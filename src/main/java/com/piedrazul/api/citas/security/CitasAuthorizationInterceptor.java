@@ -22,6 +22,9 @@ public class CitasAuthorizationInterceptor implements HandlerInterceptor {
     private static final Set<RoleEnum> EXPORT_ROLES =
         Set.of(RoleEnum.THERAPIST, RoleEnum.ADMIN);
 
+    /** Listado de todas las citas y su exportacion para el agendador: solo personal administrativo. */
+    private static final Set<RoleEnum> LISTADO_ROLES =
+        Set.of(RoleEnum.AGENDADOR, RoleEnum.ADMIN);
     private static final Set<RoleEnum> HISTORIAL_ROLES =
         Set.of(RoleEnum.THERAPIST, RoleEnum.ADMIN, RoleEnum.PATIENT, RoleEnum.AGENDADOR);
 
@@ -77,6 +80,16 @@ public class CitasAuthorizationInterceptor implements HandlerInterceptor {
             if (!CANCELAR_ROLES.contains(role)) {
                 throw new ResponseStatusException(
                     HttpStatus.FORBIDDEN, "Solo un paciente puede cancelar sus citas");
+            }
+            return true;
+        }
+
+        // Debe evaluarse ANTES que "/api/citas/exportar", cuyo prefijo tambien lo cubre.
+        if (path.equals("/api/citas") || path.equals("/api/citas/")
+                || path.startsWith("/api/citas/exportar-agendador")) {
+            if (!LISTADO_ROLES.contains(role)) {
+                throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN, "Rol no autorizado para listar o exportar las citas");
             }
             return true;
         }
