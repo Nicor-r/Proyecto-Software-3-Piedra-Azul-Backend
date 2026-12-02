@@ -31,16 +31,23 @@ public class JwtTokenProvider implements TokenProvider {
     private final SecretKey secretKey;
     private final KeycloakKeyResolver keycloakKeyResolver;
     private final String issuer;
+    private final boolean loginLocalHabilitado;
 
     @Autowired
     public JwtTokenProvider(@Value("${jwt.secret}") String jwtSecret,
                             KeycloakKeyResolver keycloakKeyResolver,
-                            @Value("${app.keycloak.issuer:}") String issuer) {
+                            @Value("${app.keycloak.issuer:}") String issuer,
+                            @Value("${app.auth.login-local.habilitado:false}") boolean loginLocalHabilitado) {
         this.secretKey = Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8));
         this.keycloakKeyResolver = keycloakKeyResolver;
         this.issuer = issuer == null ? "" : issuer;
+        this.loginLocalHabilitado = loginLocalHabilitado;
     }
 
+    
+    public JwtTokenProvider(String jwtSecret, KeycloakKeyResolver keycloakKeyResolver, String issuer) {
+        this(jwtSecret, keycloakKeyResolver, issuer, true);
+    }
     public JwtTokenProvider(String jwtSecret, KeycloakKeyResolver keycloakKeyResolver) {
         this(jwtSecret, keycloakKeyResolver, "");
     }
@@ -51,6 +58,9 @@ public class JwtTokenProvider implements TokenProvider {
 
     @Override
     public String generateToken(User user) {
+        if (!loginLocalHabilitado) {
+            throw new IllegalStateException("El login local está deshabilitado: los tokens los emite Keycloak");
+        }
         Date now = new Date();
         Date expiration = new Date(now.getTime() + EXPIRATION_MILLIS);
 
@@ -153,16 +163,16 @@ public class JwtTokenProvider implements TokenProvider {
     private Claims parseClaims(String token) {
         Locator<Key> keyLocator = header -> {
             String alg = header.getAlgorithm();
-            if (alg != null && alg.startsWith("HS")) {
-                return secretKey;
-            }
             if (alg != null && alg.startsWith("RS")) {
                 String kid = (String) header.get("kid");
                 return keycloakKeyResolver.resolveKey(kid);
             }
+            // Tokens firmados con jwt.secret (HS*): solo si el login local está habilitado (perfil de pruebas)
+            if (!loginLocalHabilitado) {
+                throw new JwtException("Solo se aceptan tokens emitidos por Keycloak");
+            }
             return secretKey;
         };
-
         Jws<Claims> jws = Jwts.parser()
                 .keyLocator(keyLocator)
                 .build()
