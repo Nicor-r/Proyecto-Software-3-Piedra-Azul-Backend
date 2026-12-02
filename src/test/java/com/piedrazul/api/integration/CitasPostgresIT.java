@@ -28,20 +28,21 @@ import com.piedrazul.api.iam.provider.IdentityProvider;
 import com.jayway.jsonpath.JsonPath;
 
 /**
- * Prueba de integración de RF6 (cancelar cita) y del agendamiento: levanta la aplicación
- * completa con un servidor HTTP real y una base PostgreSQL real (perfil {@code it}).
+ * Prueba de integración de RF6 (cancelar cita), del agendamiento y del CR-01 (plazo de
+ * cancelación configurable): levanta la aplicación completa con un servidor HTTP real y
+ * una base PostgreSQL real (perfil {@code it}).
  *
- * <p>Cubre lo que las pruebas unitarias con mocks no pueden demostrar: el índice único
+ * <p>
+ * Cubre lo que las pruebas unitarias con mocks no pueden demostrar: el índice único
  * parcial en PostgreSQL, los interceptores de autorización y el flujo completo
- * controlador → servicio → base de datos. Se ejecuta con {@code mvn verify}.</p>
+ * controlador → servicio → base de datos. Se ejecuta con {@code mvn verify}.
+ * </p>
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("it")
 class CitasPostgresIT {
 
     private static final String MEDICO = "doc-1";
-    private static final String PACIENTE_EMAIL = "paciente@test.com";
-    private static final String PACIENTE_CLAVE = "123456";
     private static final String ADMIN_EMAIL = "admin@piedrazul.com";
     private static final String ADMIN_CLAVE = "admin123";
 
@@ -52,8 +53,9 @@ class CitasPostgresIT {
     }
 
     /**
-     * Keycloak es un sistema externo: aquí se sustituye por un doble para que el registro de
-     * pacientes no dependa de que haya un servidor de identidad disponible en la prueba.
+     * Keycloak es un sistema externo: aquí se sustituye por un doble para que el
+     * registro de pacientes no dependa de que haya un servidor de identidad
+     * disponible en la prueba.
      */
     @MockitoBean
     private IdentityProvider identityProvider;
@@ -66,13 +68,17 @@ class CitasPostgresIT {
 
     private final HttpClient http = HttpClient.newHttpClient();
 
-    /** Día hábil dentro de la ventana de agendamiento, con anticipación de sobra para cancelar. */
+    /**
+     * Día hábil dentro de la ventana de agendamiento, con anticipación de sobra
+     * para cancelar.
+     */
     private static LocalDate fechaLejana;
 
     @BeforeAll
     static void calcularFecha() {
-        // La siembra de datos crea citas de doc-1 hasta 7 días adelante: se parte de 10 días para no chocar con ellas
-        // (con 5 días, los lunes la fecha caía justo en el día sembrado y la prueba fallaba).
+        // La siembra de datos crea citas de doc-1 hasta 7 días adelante: se parte de 10
+        // días para no chocar con ellas (con 5 días, los lunes la fecha caía justo en el
+        // día sembrado y la prueba fallaba).
         LocalDate fecha = LocalDate.now().plusDays(10);
         while (fecha.getDayOfWeek() == DayOfWeek.SATURDAY || fecha.getDayOfWeek() == DayOfWeek.SUNDAY) {
             fecha = fecha.plusDays(1);
@@ -88,7 +94,8 @@ class CitasPostgresIT {
         if (token != null) {
             req.header("Authorization", "Bearer " + token);
         }
-        req.method(metodo, json == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(json));
+        req.method(metodo,
+                json == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(json));
         HttpResponse<String> r = http.send(req.build(), HttpResponse.BodyHandlers.ofString());
         return new Respuesta(r.statusCode(), r.body());
     }
@@ -100,8 +107,27 @@ class CitasPostgresIT {
         return r.campo("$.token");
     }
 
+    /**
+     * Registra un paciente NUEVO y sin citas, y devuelve su token.
+     */
+    private String registrarPacienteNuevo() throws Exception {
+        String email = "it-" + UUID.randomUUID().toString().substring(0, 8) + "@test.com";
+        Respuesta registro = enviar("POST", "/api/auth/register", null,
+                "{\"nombreCompleto\":\"Paciente Prueba\",\"email\":\"" + email + "\","
+                        + "\"numeroIdentificacion\":\"" + System.nanoTime() + "\",\"numeroTelefonico\":\"3000000000\","
+                        + "\"password\":\"123456\",\"confirmPassword\":\"123456\"}");
+        assertThat(registro.status()).as("registro de " + email).isEqualTo(201);
+        return login(email, "123456");
+    }
+
+    /**
+     * Cada prueba usa un paciente NUEVO y sin citas. Desde el CR-05 un paciente no puede
+     * tener más de 2 citas activas ni dos citas con el mismo médico el mismo día; estas
+     * pruebas agendan varias citas para la misma fecha y, con un paciente compartido,
+     * chocaban entre sí.
+     */
     private String tokenPaciente() throws Exception {
-        return login(PACIENTE_EMAIL, PACIENTE_CLAVE);
+        return registrarPacienteNuevo();
     }
 
     private Respuesta agendar(String token, LocalDate fecha, String hora) throws Exception {
@@ -109,14 +135,24 @@ class CitasPostgresIT {
                 "{\"medicoId\":\"" + MEDICO + "\",\"fecha\":\"" + fecha + "\",\"hora\":\"" + hora + "\"}");
     }
 
-    private Respuesta cancelar(String token, Object citaId, String motivo) throws Exception {
-        return enviar("PUT", "/api/citas/" + citaId + "/cancelar", token, "{\"motivo\":\"" + motivo + "\"}");
+    /**
+     * Cancela con un motivo de la lista (VIAJE, SALUD, TRABAJO u OTRO). {@code detalle}
+     * solo se envía si no es null (CR-01).
+     */
+    private Respuesta cancelar(String token, Object citaId, String motivo, String detalle) throws Exception {
+        String json = "{\"motivo\":\"" + motivo + "\""
+                + (detalle == null ? "" : ",\"detalle\":\"" + detalle + "\"") + "}";
+        return enviar("PUT", "/api/citas/" + citaId + "/cancelar", token, json);
     }
 
     private String agendarOk(String token, LocalDate fecha, String hora) throws Exception {
         Respuesta r = agendar(token, fecha, hora);
         assertThat(r.status()).as("agendar " + fecha + " " + hora).isEqualTo(201);
         return r.campo("$.id");
+    }
+
+    private Respuesta cambiarPlazo(String tokenAdmin, int horas) throws Exception {
+        return enviar("PUT", "/api/admin/politica-cancelacion", tokenAdmin, "{\"horasMinimas\":" + horas + "}");
     }
 
     // ---------------------------------------------------------------- aplicación
@@ -157,14 +193,14 @@ class CitasPostgresIT {
         jdbc.update(insertar, "p4", MEDICO, fecha, "CANCELADA");
     }
 
-    // ---------------------------------------------------------------- agendar y cancelar (RF6)
+    // ---------------------------------------------------------------- agendar y cancelar (RF6 + CR-01)
 
     @Test
     void cancelarConJustificacion_cambiaElEstadoYGuardaMotivoYFecha() throws Exception {
         String token = tokenPaciente();
         String id = agendarOk(token, fechaLejana, "08:00");
 
-        Respuesta r = cancelar(token, id, "Viaje de trabajo");
+        Respuesta r = cancelar(token, id, "OTRO", "Viaje de trabajo");
 
         assertThat(r.status()).isEqualTo(200);
         assertThat(r.campo("$.estado")).isEqualTo("CANCELADA");
@@ -173,10 +209,15 @@ class CitasPostgresIT {
         // Lo persistido en PostgreSQL, no solo la respuesta
         assertThat(jdbc.queryForObject("SELECT estado FROM citas WHERE id = ?", String.class, Long.valueOf(id)))
                 .isEqualTo("CANCELADA");
-        assertThat(jdbc.queryForObject("SELECT motivo_cancelacion FROM citas WHERE id = ?", String.class, Long.valueOf(id)))
+        assertThat(jdbc.queryForObject("SELECT motivo_cancelacion FROM citas WHERE id = ?", String.class,
+                Long.valueOf(id)))
                 .isEqualTo("Viaje de trabajo");
-        assertThat(jdbc.queryForObject("SELECT fecha_cancelacion FROM citas WHERE id = ?", Object.class, Long.valueOf(id)))
+        assertThat(
+                jdbc.queryForObject("SELECT fecha_cancelacion FROM citas WHERE id = ?", Object.class, Long.valueOf(id)))
                 .isNotNull();
+        assertThat(jdbc.queryForObject("SELECT tipo_motivo_cancelacion FROM citas WHERE id = ?", String.class,
+                Long.valueOf(id)))
+                .isEqualTo("OTRO");
     }
 
     @Test
@@ -193,7 +234,7 @@ class CitasPostgresIT {
     void franjaDeUnaCitaCancelada_sePuedeReservarDeNuevo() throws Exception {
         String token = tokenPaciente();
         String id = agendarOk(token, fechaLejana, "09:00");
-        assertThat(cancelar(token, id, "Cambio de planes").status()).isEqualTo(200);
+        assertThat(cancelar(token, id, "VIAJE", null).status()).isEqualTo(200);
 
         Respuesta nueva = agendar(token, fechaLejana, "09:00");
 
@@ -202,11 +243,11 @@ class CitasPostgresIT {
     }
 
     @Test
-    void cancelarSinJustificacion_devuelve400() throws Exception {
+    void cancelarConMotivoOtroSinEscribirlo_devuelve400() throws Exception {
         String token = tokenPaciente();
         String id = agendarOk(token, fechaLejana, "09:30");
 
-        assertThat(cancelar(token, id, "").status()).isEqualTo(400);
+        assertThat(cancelar(token, id, "OTRO", "").status()).isEqualTo(400);
         assertThat(jdbc.queryForObject("SELECT estado FROM citas WHERE id = ?", String.class, Long.valueOf(id)))
                 .as("la cita no debe cambiar").isEqualTo("PENDIENTE");
     }
@@ -215,23 +256,23 @@ class CitasPostgresIT {
     void cancelarUnaCitaYaCancelada_devuelve400() throws Exception {
         String token = tokenPaciente();
         String id = agendarOk(token, fechaLejana, "10:00");
-        assertThat(cancelar(token, id, "Primera vez").status()).isEqualTo(200);
+        assertThat(cancelar(token, id, "SALUD", null).status()).isEqualTo(200);
 
-        assertThat(cancelar(token, id, "Segunda vez").status()).isEqualTo(400);
+        assertThat(cancelar(token, id, "SALUD", null).status()).isEqualTo(400);
     }
 
     @Test
-    void cancelarConMenosDeDosDiasDeAnticipacion_devuelve400() throws Exception {
+    void cancelarConMenosDelPlazoVigente_devuelve400ConElPlazoEnElMensaje() throws Exception {
         LocalDate manana = LocalDate.now().plusDays(1);
         assumeTrue(manana.getDayOfWeek() != DayOfWeek.SATURDAY && manana.getDayOfWeek() != DayOfWeek.SUNDAY,
                 "mañana no es día hábil: no se puede agendar para probar la regla");
         String token = tokenPaciente();
         String id = agendarOk(token, manana, "11:00");
 
-        Respuesta r = cancelar(token, id, "Ya no puedo asistir");
+        Respuesta r = cancelar(token, id, "TRABAJO", null);
 
         assertThat(r.status()).isEqualTo(400);
-        assertThat(r.campo("$.message")).contains("2 días");
+        assertThat(r.campo("$.message")).contains("48 horas");
     }
 
     // ---------------------------------------------------------------- autorización
@@ -241,21 +282,17 @@ class CitasPostgresIT {
         String dueno = tokenPaciente();
         String id = agendarOk(dueno, fechaLejana, "10:30");
 
-        String email = "otro-" + UUID.randomUUID().toString().substring(0, 8) + "@test.com";
-        Respuesta registro = enviar("POST", "/api/auth/register", null,
-                "{\"nombreCompleto\":\"Otro Paciente\",\"email\":\"" + email + "\","
-                        + "\"numeroIdentificacion\":\"" + System.nanoTime() + "\",\"numeroTelefonico\":\"3000000000\","
-                        + "\"password\":\"123456\",\"confirmPassword\":\"123456\"}");
-        assertThat(registro.status()).isEqualTo(201);
+        String otroPaciente = registrarPacienteNuevo();
 
-        assertThat(cancelar(login(email, "123456"), id, "No es mi cita").status()).isEqualTo(403);
+        assertThat(cancelar(otroPaciente, id, "VIAJE", null).status()).isEqualTo(403);
     }
 
     @Test
     void listadoYExportacionDeCitas_exigenSesionYRolDePersonal() throws Exception {
         String exportar = "/api/citas/exportar-agendador?medicoId=" + MEDICO + "&fecha=" + fechaLejana;
 
-        // Sin token: antes de este control cualquiera podia leer todas las citas y los datos de los pacientes
+        // Sin token: antes de este control cualquiera podia leer todas las citas y los
+        // datos de los pacientes
         assertThat(enviar("GET", "/api/citas", null, null).status()).isEqualTo(401);
         assertThat(enviar("GET", exportar, null, null).status()).isEqualTo(401);
 
@@ -269,16 +306,54 @@ class CitasPostgresIT {
     void soloUnPacientePuedeCancelar_elAdminRecibe403() throws Exception {
         String id = agendarOk(tokenPaciente(), fechaLejana, "11:30");
 
-        assertThat(cancelar(login(ADMIN_EMAIL, ADMIN_CLAVE), id, "x").status()).isEqualTo(403);
+        assertThat(cancelar(login(ADMIN_EMAIL, ADMIN_CLAVE), id, "VIAJE", null).status()).isEqualTo(403);
     }
 
     @Test
     void cancelarSinToken_devuelve401() throws Exception {
-        assertThat(cancelar(null, 1, "x").status()).isEqualTo(401);
+        assertThat(cancelar(null, 1, "VIAJE", null).status()).isEqualTo(401);
     }
 
     @Test
     void cancelarUnaCitaQueNoExiste_devuelve404() throws Exception {
-        assertThat(cancelar(tokenPaciente(), 987654321L, "x").status()).isEqualTo(404);
+        assertThat(cancelar(tokenPaciente(), 987654321L, "VIAJE", null).status()).isEqualTo(404);
+    }
+
+    // ---------------------------------------------------------------- CR-01: plazo de cancelación configurable
+
+    @Test
+    void pacienteConsultaLaPolitica_recibePlazoPorDefectoYLaListaDeMotivos() throws Exception {
+        Respuesta r = enviar("GET", "/api/citas/politica-cancelacion", tokenPaciente(), null);
+
+        assertThat(r.status()).isEqualTo(200);
+        assertThat(r.campo("$.horasMinimas")).isEqualTo("48");
+        assertThat(r.campo("$.motivos.length()")).isEqualTo("4");
+        assertThat(r.campo("$.motivos[3].codigo")).isEqualTo("OTRO");
+        assertThat(r.campo("$.motivos[3].requiereDetalle")).isEqualTo("true");
+    }
+
+    @Test
+    void elAdminCambiaElPlazo_yLaNuevaReglaAplicaDeInmediato() throws Exception {
+        String admin = login(ADMIN_EMAIL, ADMIN_CLAVE);
+        String paciente = registrarPacienteNuevo();
+        String id = agendarOk(paciente, fechaLejana, "14:00");
+        try {
+            // La cita está a unos 10 días: con un plazo de 720 h (30 días) ya no se puede cancelar
+            assertThat(cambiarPlazo(admin, 720).status()).isEqualTo(200);
+            Respuesta rechazada = cancelar(paciente, id, "VIAJE", null);
+            assertThat(rechazada.status()).isEqualTo(400);
+            assertThat(rechazada.campo("$.message")).contains("720 horas");
+
+            // El admin baja el plazo a 24 h y, sin reiniciar ni desplegar, la MISMA cita ya se puede cancelar
+            assertThat(cambiarPlazo(admin, 24).status()).isEqualTo(200);
+            assertThat(cancelar(paciente, id, "VIAJE", null).status()).isEqualTo(200);
+        } finally {
+            cambiarPlazo(admin, 48);
+        }
+    }
+
+    @Test
+    void unPacienteNoPuedeCambiarElPlazo_recibe403() throws Exception {
+        assertThat(cambiarPlazo(tokenPaciente(), 1).status()).isEqualTo(403);
     }
 }

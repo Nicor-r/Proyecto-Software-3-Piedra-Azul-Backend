@@ -21,12 +21,12 @@ public class WebConfig implements WebMvcConfigurer {
 
     private final AuthenticatedUserArgumentResolver authenticatedUserArgumentResolver;
     private final SchedulingAuthorizationInterceptor schedulingAuthorizationInterceptor;
-    private final CitasAuthorizationInterceptor citasAuthorizationInterceptor;   // NUEVO
+    private final CitasAuthorizationInterceptor citasAuthorizationInterceptor; // NUEVO
     private final MedicoAuthorizationInterceptor medicoAuthorizationInterceptor;
     private final ReporteAuthorizationInterceptor reporteAuthorizationInterceptor;
     private final String frontendOrigin;
 
-        public WebConfig(AuthenticatedUserArgumentResolver authenticatedUserArgumentResolver,
+    public WebConfig(AuthenticatedUserArgumentResolver authenticatedUserArgumentResolver,
             SchedulingAuthorizationInterceptor schedulingAuthorizationInterceptor,
             CitasAuthorizationInterceptor citasAuthorizationInterceptor,
             MedicoAuthorizationInterceptor medicoAuthorizationInterceptor,
@@ -58,7 +58,8 @@ public class WebConfig implements WebMvcConfigurer {
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(schedulingAuthorizationInterceptor)
                 .addPathPatterns("/api/admin/doctors", "/api/admin/doctors/**",
-                        "/api/admin/schedule-config", "/api/admin/schedule-config/**");
+                        "/api/admin/schedule-config", "/api/admin/schedule-config/**",
+                        "/api/admin/politica-cancelacion", "/api/admin/politica-cancelacion/**");
 
         registry.addInterceptor(citasAuthorizationInterceptor)
                 .addPathPatterns("/api/citas",

@@ -37,6 +37,8 @@ import com.piedrazul.api.scheduling.domain.ConfiguracionAgenda;
 import com.piedrazul.api.scheduling.domain.Doctor;
 import com.piedrazul.api.scheduling.repository.ConfiguracionAgendaRepository;
 import com.piedrazul.api.scheduling.repository.DoctorRepository;
+import com.piedrazul.api.citas.domain.MotivoCancelacion;
+import com.piedrazul.api.scheduling.service.PoliticaCancelacionService;
 
 @Service
 
@@ -55,17 +57,20 @@ public class CitaService {
     private final DoctorRepository doctorRepository;
     private final SpringDataTerapistaRepository terapistaRepository;
     private final UserRepository userRepository;
+    private final PoliticaCancelacionService politicaCancelacionService;
 
     public CitaService(CitaRepository citaRepository,
             ConfiguracionAgendaRepository configuracionAgendaRepository,
             DoctorRepository doctorRepository,
             SpringDataTerapistaRepository terapistaRepository,
-            UserRepository userRepository) {
+            UserRepository userRepository,
+            PoliticaCancelacionService politicaCancelacionService) {
         this.citaRepository = citaRepository;
         this.configuracionAgendaRepository = configuracionAgendaRepository;
         this.doctorRepository = doctorRepository;
         this.terapistaRepository = terapistaRepository;
         this.userRepository = userRepository;
+        this.politicaCancelacionService = politicaCancelacionService;
     }
 
     @Transactional(readOnly = true)
@@ -84,9 +89,11 @@ public class CitaService {
 
         Optional<ConfiguracionAgenda> configOpt = configuracionAgendaRepository.findByDoctorId(medicoId);
 
-        int ventanaSemanas = configOpt.map(c -> c.getVentanaAgendamiento().getSemanas()).orElse(DEFAULT_VENTANA_SEMANAS);
+        int ventanaSemanas = configOpt.map(c -> c.getVentanaAgendamiento().getSemanas())
+                .orElse(DEFAULT_VENTANA_SEMANAS);
         if (fecha.isAfter(LocalDate.now().plusWeeks(ventanaSemanas))) {
-            throw new IllegalArgumentException("La fecha excede la ventana de agendamiento permitida (" + ventanaSemanas + " semanas)");
+            throw new IllegalArgumentException(
+                    "La fecha excede la ventana de agendamiento permitida (" + ventanaSemanas + " semanas)");
         }
 
         Set<DayOfWeek> diasPermitidos = configOpt.map(c -> c.getDiasAtencion().getDias()).orElse(DEFAULT_DIAS_ATENCION);
@@ -137,8 +144,7 @@ public class CitaService {
                 request.getMedicoId(),
                 request.getFecha(),
                 request.getHora(),
-                EstadoCita.PENDIENTE
-        );
+                EstadoCita.PENDIENTE);
 
         try {
             Cita guardada = citaRepository.save(nuevaCita);
@@ -155,17 +161,20 @@ public class CitaService {
     }
 
     /**
-     * Cancela una cita del paciente autenticado (RF6). La regla de los 2 días y la
-     * justificación obligatoria viven en {@link Cita#cancelar}; aquí solo se verifica
-     * que la cita exista y pertenezca a quien la cancela.
+     * Cancela una cita del paciente autenticado (RF6 + CR-01). Las reglas (plazo y
+     * motivo)
+     * viven en {@link Cita#cancelar}; aquí se verifica que la cita exista y sea del
+     * paciente,
+     * y se consulta el plazo VIGENTE que configuró el administrador.
      */
     @Transactional
-    public CitaDTO cancelarCita(Long citaId, String pacienteEmail, String motivo) {
-        return cancelarCita(citaId, pacienteEmail, motivo, LocalDateTime.now());
+    public CitaDTO cancelarCita(Long citaId, String pacienteEmail, MotivoCancelacion motivo, String detalle) {
+        return cancelarCita(citaId, pacienteEmail, motivo, detalle, LocalDateTime.now());
     }
 
     @Transactional
-    CitaDTO cancelarCita(Long citaId, String pacienteEmail, String motivo, LocalDateTime ahora) {
+    CitaDTO cancelarCita(Long citaId, String pacienteEmail, MotivoCancelacion motivo, String detalle,
+            LocalDateTime ahora) {
         if (pacienteEmail == null || pacienteEmail.isBlank()) {
             throw new IllegalArgumentException("El paciente no está autenticado");
         }
@@ -175,19 +184,24 @@ public class CitaService {
                         HttpStatus.NOT_FOUND, "No existe la cita con id " + citaId));
 
         if (!esCitaDelPaciente(cita, pacienteEmail)) {
-            log.warn("Intento de cancelar la cita id={} por un paciente que no es su dueño ({})", citaId, pacienteEmail);
+            log.warn("Intento de cancelar la cita id={} por un paciente que no es su dueño ({})", citaId,
+                    pacienteEmail);
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "La cita no pertenece al paciente autenticado");
         }
 
-        cita.cancelar(motivo, ahora);
+        int horasMinimas = politicaCancelacionService.obtenerPlazoVigente().getHoras();
+        cita.cancelar(motivo, detalle, horasMinimas, ahora);
         Cita guardada = citaRepository.save(cita);
-        log.info("Cita cancelada id={} paciente={} medico={} fecha={} hora={}",
-                guardada.getId(), pacienteEmail, guardada.getMedicoId(), guardada.getFecha(), guardada.getHora());
+        log.info("Cita cancelada id={} paciente={} medico={} fecha={} hora={} motivo={} plazoHoras={}",
+                guardada.getId(), pacienteEmail, guardada.getMedicoId(), guardada.getFecha(), guardada.getHora(),
+                motivo, horasMinimas);
 
         return toDTO(guardada);
     }
 
-    /** La cita guarda el email del paciente, pero las semillas antiguas usan su id. */
+    /**
+     * La cita guarda el email del paciente, pero las semillas antiguas usan su id.
+     */
     private boolean esCitaDelPaciente(Cita cita, String pacienteEmail) {
         if (pacienteEmail.equals(cita.getPacienteId())) {
             return true;
@@ -275,9 +289,11 @@ public class CitaService {
 
         Optional<ConfiguracionAgenda> configOpt = configuracionAgendaRepository.findByDoctorId(request.getMedicoId());
 
-        int ventanaSemanas = configOpt.map(c -> c.getVentanaAgendamiento().getSemanas()).orElse(DEFAULT_VENTANA_SEMANAS);
+        int ventanaSemanas = configOpt.map(c -> c.getVentanaAgendamiento().getSemanas())
+                .orElse(DEFAULT_VENTANA_SEMANAS);
         if (request.getFecha().isAfter(LocalDate.now().plusWeeks(ventanaSemanas))) {
-            throw new IllegalArgumentException("La fecha excede la ventana de agendamiento permitida (" + ventanaSemanas + " semanas)");
+            throw new IllegalArgumentException(
+                    "La fecha excede la ventana de agendamiento permitida (" + ventanaSemanas + " semanas)");
         }
 
         Set<DayOfWeek> diasPermitidos = configOpt.map(c -> c.getDiasAtencion().getDias()).orElse(DEFAULT_DIAS_ATENCION);
@@ -289,7 +305,8 @@ public class CitaService {
         LocalTime horaFin = configOpt.map(c -> c.getFranjaHoraria().getHoraFin()).orElse(DEFAULT_HORA_FIN);
         int intervaloMinutos = configOpt.map(c -> c.getIntervaloCitas().getMinutos()).orElse(DEFAULT_INTERVALO_MINUTOS);
 
-        if (request.getHora().isBefore(horaInicio) || request.getHora().plusMinutes(intervaloMinutos).isAfter(horaFin)) {
+        if (request.getHora().isBefore(horaInicio)
+                || request.getHora().plusMinutes(intervaloMinutos).isAfter(horaFin)) {
             throw new IllegalArgumentException("La hora debe estar entre " + horaInicio + " y " + horaFin);
         }
 
@@ -306,7 +323,8 @@ public class CitaService {
 
     /**
      * Valida las reglas de negocio CR-05 para el paciente:
-     * máximo {@value Cita#MAX_CITAS_ACTIVAS} citas activas y no más de una cita vigente
+     * máximo {@value Cita#MAX_CITAS_ACTIVAS} citas activas y no más de una cita
+     * vigente
      * en la misma fecha con el mismo médico/terapista.
      */
     private void validarLimitesPaciente(String pacienteId, String medicoId, LocalDate fecha) {
@@ -339,8 +357,7 @@ public class CitaService {
                 cita.getMedicoId(),
                 cita.getFecha(),
                 cita.getHora(),
-                cita.getEstado()
-        ), cita);
+                cita.getEstado()), cita);
     }
 
     private CitaDTO conCancelacion(CitaDTO dto, Cita cita) {
@@ -350,7 +367,7 @@ public class CitaService {
     }
 
     // Inyecciones adicionales al constructor:
-    //private final UserRepository userRepository;
+    // private final UserRepository userRepository;
     // (tu CitaRepository ya está inyectado)
     @Transactional(readOnly = true)
     public List<CitaDetalleDTO> listarDetallePorFechaYTerapista(LocalDate fecha, String medicoId) {
@@ -385,8 +402,7 @@ public class CitaService {
                     pac != null ? pac.getNombreCompleto() : c.getPacienteId(),
                     c.getMedicoId(),
                     medicoNombre,
-                    c.getEstado() != null ? c.getEstado().name() : ""
-            );
+                    c.getEstado() != null ? c.getEstado().name() : "");
         }).toList();
     }
 
@@ -402,7 +418,8 @@ public class CitaService {
             citas = citaRepository.findByPacienteIdOrderByFechaDescHoraDesc(paciente.getEmail());
         }
 
-        // Mapear a CitaDTO cruzando los nombres con DoctorRepository y TerapistaRepository
+        // Mapear a CitaDTO cruzando los nombres con DoctorRepository y
+        // TerapistaRepository
         Map<String, String> cacheNombresMedicos = new HashMap<>();
         return citas.stream().map(cita -> {
             String medicoId = cita.getMedicoId();

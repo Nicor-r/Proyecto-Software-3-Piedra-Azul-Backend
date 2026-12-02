@@ -78,7 +78,7 @@ public class CitaController {
     public ResponseEntity<CitaDTO> cancelarCita(@PathVariable Long id,
             @RequestBody @Valid CancelarCitaRequest request,
             @AuthenticatedUser String pacienteEmail) {
-        return ResponseEntity.ok(citaService.cancelarCita(id, pacienteEmail, request.getMotivo()));
+            return ResponseEntity.ok(citaService.cancelarCita(id, pacienteEmail, request.getMotivo(), request.getDetalle()));
     }
 
     @GetMapping("/mis-citas")
