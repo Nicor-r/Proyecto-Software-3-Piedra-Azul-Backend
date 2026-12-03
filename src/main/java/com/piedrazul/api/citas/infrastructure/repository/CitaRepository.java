@@ -2,6 +2,7 @@ package com.piedrazul.api.citas.infrastructure.repository;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.util.Collection;
 import java.util.List;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -26,6 +27,9 @@ public interface CitaRepository extends JpaRepository<Cita, Long> {
 
     // Opcional: buscar todas las citas de un paciente
     List<Cita> findByPacienteId(String pacienteId);
+
+    // Unifica búsqueda de citas del paciente tanto por correo como por UUID heredado (CR-05)
+    List<Cita> findByPacienteIdIn(Collection<String> pacienteIds);
 
     List<Cita> findByMedicoIdAndFechaBetween(String medicoId, LocalDate desde, LocalDate hasta);
 

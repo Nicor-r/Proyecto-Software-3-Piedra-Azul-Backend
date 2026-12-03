@@ -64,26 +64,33 @@ public class Cita {
     public static final int MAX_CITAS_ACTIVAS = 2;
 
     /**
-     * Indica si la cita se considera activa respecto a {@code fechaReferencia}:
-     * su fecha es igual o posterior y no está cancelada (CR-05).
+     * Indica si la cita se considera activa respecto al instante {@code ahora}:
+     * su estado debe ser {@code PENDIENTE} o {@code CONFIRMADA} y su fecha/hora no puede ser anterior a {@code ahora} (CR-05).
      */
-    public boolean esActivaEn(LocalDate fechaReferencia) {
-        return fecha != null
-                && fechaReferencia != null
-                && !fecha.isBefore(fechaReferencia)
-                && estado != EstadoCita.CANCELADA;
+    public boolean esActivaEn(LocalDateTime ahora) {
+        if (fecha == null || ahora == null || !esEstadoActivo()) {
+            return false;
+        }
+        if (hora == null) {
+            return !fecha.isBefore(ahora.toLocalDate());
+        }
+        return !LocalDateTime.of(fecha, hora).isBefore(ahora);
     }
 
     /**
-     * Indica si la cita corresponde a una reserva vigente (no cancelada)
+     * Indica si la cita corresponde a una reserva activa ({@code PENDIENTE} o {@code CONFIRMADA})
      * con el médico/terapista y fecha indicados (CR-05).
      */
     public boolean esVigenteConMedicoEnFecha(String medicoId, LocalDate fecha) {
-        return estado != EstadoCita.CANCELADA
+        return esEstadoActivo()
                 && medicoId != null
                 && fecha != null
                 && medicoId.equals(this.medicoId)
                 && fecha.equals(this.fecha);
+    }
+
+    private boolean esEstadoActivo() {
+        return estado == EstadoCita.PENDIENTE || estado == EstadoCita.CONFIRMADA;
     }
 
     /**

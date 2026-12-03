@@ -19,6 +19,9 @@ public class CitasAuthorizationInterceptor implements HandlerInterceptor {
 
     private static final String BEARER_PREFIX = "Bearer ";
 
+    private static final Set<RoleEnum> AGENDAR_ROLES =
+        Set.of(RoleEnum.PATIENT);
+
     private static final Set<RoleEnum> EXPORT_ROLES =
         Set.of(RoleEnum.THERAPIST, RoleEnum.ADMIN);
 
@@ -75,6 +78,14 @@ public class CitasAuthorizationInterceptor implements HandlerInterceptor {
         }
 
         String path = request.getRequestURI();
+
+        if (path.equals("/api/citas/agendar") || path.equals("/api/citas/agendar/")) {
+            if (!"POST".equalsIgnoreCase(request.getMethod()) || !AGENDAR_ROLES.contains(role)) {
+                throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN, "Solo un paciente puede agendar sus citas");
+            }
+            return true;
+        }
 
         if (RUTA_CANCELAR.matcher(path).matches()) {
             if (!CANCELAR_ROLES.contains(role)) {

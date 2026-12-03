@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -16,19 +17,23 @@ import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import com.piedrazul.api.citas.domain.Cita;
 import com.piedrazul.api.citas.domain.EstadoCita;
+import com.piedrazul.api.citas.domain.ReglasAgendamiento;
 import com.piedrazul.api.citas.dto.AgendarCitaRequest;
 import com.piedrazul.api.citas.dto.CitaDTO;
 import com.piedrazul.api.citas.dto.CitaDetalleDTO;
 import com.piedrazul.api.citas.dto.FranjaDTO;
 import com.piedrazul.api.citas.exception.FranjaNoDisponibleException;
+import com.piedrazul.api.citas.exception.ReglaAgendamientoException;
 import com.piedrazul.api.citas.infrastructure.repository.CitaRepository;
 import com.piedrazul.api.iam.domain.User;
 import com.piedrazul.api.iam.infrastructure.repository.SpringDataTerapistaRepository;
@@ -58,6 +63,7 @@ public class CitaService {
     private final SpringDataTerapistaRepository terapistaRepository;
     private final UserRepository userRepository;
     private final PoliticaCancelacionService politicaCancelacionService;
+    private final ReglasAgendamiento reglasAgendamiento = new ReglasAgendamiento();
 
     public CitaService(CitaRepository citaRepository,
             ConfiguracionAgendaRepository configuracionAgendaRepository,
@@ -125,9 +131,21 @@ public class CitaService {
         return franjas;
     }
 
-    @Transactional
-    public CitaDTO agendarCita(AgendarCitaRequest request, String pacienteId) {
-        validarRequest(request, pacienteId);
+    @Transactional(isolation = Isolation.SERIALIZABLE)
+    public CitaDTO agendarCita(AgendarCitaRequest request, String pacienteEmail) {
+        return agendarCita(request, pacienteEmail, LocalDateTime.now());
+    }
+
+    CitaDTO agendarCita(AgendarCitaRequest request, String pacienteEmail, LocalDateTime ahora) {
+        if (request == null) {
+            throw new IllegalArgumentException("La solicitud no puede ser nula");
+        }
+        if (pacienteEmail == null || pacienteEmail.isBlank()) {
+            throw new IllegalArgumentException("El paciente no está autenticado");
+        }
+
+        PacienteDestino pacienteDestino = resolverIdentificadoresPaciente(pacienteEmail);
+        validarRequest(request, pacienteDestino.pacienteIdCanonico());
 
         boolean ocupada = citaRepository.existsByMedicoIdAndFechaAndHoraAndEstadoNot(
                 request.getMedicoId(), request.getFecha(), request.getHora(), EstadoCita.CANCELADA);
@@ -137,10 +155,11 @@ public class CitaService {
                     "La franja " + request.getHora() + " del " + request.getFecha() + " ya está ocupada");
         }
 
-        validarLimitesPaciente(pacienteId, request.getMedicoId(), request.getFecha());
+        List<Cita> citasPaciente = citaRepository.findByPacienteIdIn(pacienteDestino.identificadoresConsulta());
+        reglasAgendamiento.validarAgendamiento(citasPaciente, request.getMedicoId(), request.getFecha(), ahora);
 
         Cita nuevaCita = new Cita(
-                pacienteId,
+                pacienteDestino.pacienteIdCanonico(),
                 request.getMedicoId(),
                 request.getFecha(),
                 request.getHora(),
@@ -149,14 +168,19 @@ public class CitaService {
         try {
             Cita guardada = citaRepository.save(nuevaCita);
             log.info("Cita agendada id={} paciente={} medico={} fecha={} hora={}",
-                    guardada.getId(), pacienteId, request.getMedicoId(),
-                    request.getFecha(), request.getHora());
+                    guardada.getId(), pacienteDestino.pacienteIdCanonico(),
+                    request.getMedicoId(), request.getFecha(), request.getHora());
 
             return toDTO(guardada);
         } catch (DataIntegrityViolationException e) {
             log.warn("Doble reserva detectada medico={} fecha={} hora={}",
                     request.getMedicoId(), request.getFecha(), request.getHora());
             throw new FranjaNoDisponibleException("La franja ya fue reservada por otro usuario");
+        } catch (ConcurrencyFailureException e) {
+            log.warn("Conflicto de concurrencia SERIALIZABLE al agendar paciente={} medico={} fecha={}",
+                    pacienteDestino.pacienteIdCanonico(), request.getMedicoId(), request.getFecha());
+            throw new ReglaAgendamientoException(
+                    "Conflicto concurrente al validar la disponibilidad o los límites de citas; intente nuevamente");
         }
     }
 
@@ -321,33 +345,24 @@ public class CitaService {
         }
     }
 
+    private record PacienteDestino(String pacienteIdCanonico, Set<String> identificadoresConsulta) {
+    }
+
     /**
-     * Valida las reglas de negocio CR-05 para el paciente:
-     * máximo {@value Cita#MAX_CITAS_ACTIVAS} citas activas y no más de una cita
-     * vigente
-     * en la misma fecha con el mismo médico/terapista.
+     * Resuelve los identificadores del paciente autenticado (correo canónico y UUID
+     * si existe en {@code users}) para consultar tanto citas guardadas por correo
+     * como citas heredadas por UUID.
      */
-    private void validarLimitesPaciente(String pacienteId, String medicoId, LocalDate fecha) {
-        List<Cita> citasPaciente = citaRepository.findByPacienteId(pacienteId);
-        if (citasPaciente == null || citasPaciente.isEmpty()) {
-            return;
-        }
-
-        LocalDate hoy = LocalDate.now();
-        long citasActivas = citasPaciente.stream()
-                .filter(cita -> cita.esActivaEn(hoy))
-                .count();
-        if (citasActivas >= Cita.MAX_CITAS_ACTIVAS) {
-            throw new IllegalArgumentException(
-                    "El paciente ya tiene el límite de " + Cita.MAX_CITAS_ACTIVAS + " citas activas permitidas");
-        }
-
-        boolean tieneCitaMismoDiaYMedico = citasPaciente.stream()
-                .anyMatch(cita -> cita.esVigenteConMedicoEnFecha(medicoId, fecha));
-        if (tieneCitaMismoDiaYMedico) {
-            throw new IllegalArgumentException(
-                    "El paciente ya tiene una cita con este médico en esta fecha");
-        }
+    private PacienteDestino resolverIdentificadoresPaciente(String pacienteEmail) {
+        Optional<User> pacienteOpt = userRepository.findByEmail(pacienteEmail);
+        String canonico = pacienteOpt.map(User::getEmail)
+                .filter(email -> !email.isBlank())
+                .orElse(pacienteEmail);
+        Set<String> ids = new LinkedHashSet<>();
+        ids.add(canonico);
+        ids.add(pacienteEmail);
+        pacienteOpt.map(User::getId).filter(id -> !id.isBlank()).ifPresent(ids::add);
+        return new PacienteDestino(canonico, ids);
     }
 
     private CitaDTO toDTO(Cita cita) {

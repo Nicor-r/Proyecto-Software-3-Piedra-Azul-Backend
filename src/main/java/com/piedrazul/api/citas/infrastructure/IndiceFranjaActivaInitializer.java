@@ -23,8 +23,8 @@ import org.springframework.stereotype.Component;
  * Garantiza a nivel de base de datos que un médico no tenga dos citas vigentes en la misma
  * franja, pero permite reutilizar una franja cuya cita fue cancelada (RF6).
  *
- * <p>Se usa un índice único parcial ({@code WHERE estado <> 'CANCELADA'}), con la misma
- * sintaxis en SQLite y PostgreSQL. Hibernate no puede expresarlo con anotaciones, por eso
+ * <p>Se usa un índice único parcial ({@code WHERE estado <> 'CANCELADA'}), soportado
+ * por PostgreSQL. Hibernate no puede expresarlo con anotaciones, por eso
  * se crea aquí al arrancar, una vez que {@code ddl-auto} ya generó la tabla.</p>
  */
 @Component

@@ -2,6 +2,7 @@ package com.piedrazul.api.citas.service;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.LocalTime;
 import java.util.Collections;
 import java.util.List;
@@ -26,6 +27,7 @@ import com.piedrazul.api.citas.dto.AgendarCitaRequest;
 import com.piedrazul.api.citas.dto.CitaDTO;
 import com.piedrazul.api.citas.dto.FranjaDTO;
 import com.piedrazul.api.citas.exception.FranjaNoDisponibleException;
+import com.piedrazul.api.citas.exception.ReglaAgendamientoException;
 import com.piedrazul.api.citas.infrastructure.repository.CitaRepository;
 import com.piedrazul.api.iam.domain.RoleEnum;
 import com.piedrazul.api.iam.domain.User;
@@ -343,7 +345,7 @@ class CitaServiceTest {
         LocalTime hora = LocalTime.of(10, 0);
         prepararMedicoYFranjaDisponibles(MEDICO_ID, FECHA_FUTURA, hora);
         Cita citaExistente = new Cita(PACIENTE_ID, "doc-2", FECHA_FUTURA.plusDays(1), LocalTime.of(8, 0), EstadoCita.CONFIRMADA);
-        when(citaRepository.findByPacienteId(PACIENTE_ID)).thenReturn(List.of(citaExistente));
+        when(citaRepository.findByPacienteIdIn(Set.of(PACIENTE_ID))).thenReturn(List.of(citaExistente));
 
         Cita guardada = new Cita(PACIENTE_ID, MEDICO_ID, FECHA_FUTURA, hora, EstadoCita.PENDIENTE);
         guardada.setId(21L);
@@ -359,14 +361,14 @@ class CitaServiceTest {
     void agendarCita_pacienteConDosCitasActivasEnElFuturo_lanzaExcepcion() {
         LocalTime hora = LocalTime.of(10, 0);
         prepararMedicoYFranjaDisponibles(MEDICO_ID, FECHA_FUTURA, hora);
-        Cita activa1 = new Cita(PACIENTE_ID, "doc-2", LocalDate.now(), LocalTime.of(23, 0), EstadoCita.PENDIENTE);
+        Cita activa1 = new Cita(PACIENTE_ID, "doc-2", FECHA_FUTURA.plusDays(1), LocalTime.of(9, 0), EstadoCita.PENDIENTE);
         Cita activa2 = new Cita(PACIENTE_ID, "doc-3", FECHA_FUTURA.plusDays(2), LocalTime.of(11, 0), EstadoCita.CONFIRMADA);
-        when(citaRepository.findByPacienteId(PACIENTE_ID)).thenReturn(List.of(activa1, activa2));
+        when(citaRepository.findByPacienteIdIn(Set.of(PACIENTE_ID))).thenReturn(List.of(activa1, activa2));
 
         AgendarCitaRequest request = new AgendarCitaRequest(MEDICO_ID, FECHA_FUTURA, hora);
 
         assertThatThrownBy(() -> service.agendarCita(request, PACIENTE_ID))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(ReglaAgendamientoException.class)
                 .hasMessage("El paciente ya tiene el límite de 2 citas activas permitidas");
 
         verify(citaRepository, never()).save(any(Cita.class));
@@ -378,7 +380,7 @@ class CitaServiceTest {
         prepararMedicoYFranjaDisponibles(MEDICO_ID, FECHA_FUTURA, hora);
         Cita activa = new Cita(PACIENTE_ID, "doc-2", FECHA_FUTURA.plusDays(1), LocalTime.of(9, 0), EstadoCita.CONFIRMADA);
         Cita canceladaMismoDiaYMedico = new Cita(PACIENTE_ID, MEDICO_ID, FECHA_FUTURA, LocalTime.of(8, 0), EstadoCita.CANCELADA);
-        when(citaRepository.findByPacienteId(PACIENTE_ID)).thenReturn(List.of(activa, canceladaMismoDiaYMedico));
+        when(citaRepository.findByPacienteIdIn(Set.of(PACIENTE_ID))).thenReturn(List.of(activa, canceladaMismoDiaYMedico));
 
         Cita guardada = new Cita(PACIENTE_ID, MEDICO_ID, FECHA_FUTURA, hora, EstadoCita.PENDIENTE);
         guardada.setId(22L);
@@ -396,7 +398,7 @@ class CitaServiceTest {
         prepararMedicoYFranjaDisponibles(MEDICO_ID, FECHA_FUTURA, hora);
         Cita activa = new Cita(PACIENTE_ID, "doc-2", FECHA_FUTURA.plusDays(1), LocalTime.of(9, 0), EstadoCita.PENDIENTE);
         Cita pasada = new Cita(PACIENTE_ID, MEDICO_ID, LocalDate.now().minusDays(1), LocalTime.of(8, 0), EstadoCita.COMPLETADA);
-        when(citaRepository.findByPacienteId(PACIENTE_ID)).thenReturn(List.of(activa, pasada));
+        when(citaRepository.findByPacienteIdIn(Set.of(PACIENTE_ID))).thenReturn(List.of(activa, pasada));
 
         Cita guardada = new Cita(PACIENTE_ID, MEDICO_ID, FECHA_FUTURA, hora, EstadoCita.PENDIENTE);
         guardada.setId(23L);
@@ -409,16 +411,38 @@ class CitaServiceTest {
     }
 
     @Test
+    void agendarCita_pacienteConCitaHoyEnHoraPasadaYCitaCompletada_permiteAgendar() {
+        LocalTime hora = LocalTime.of(10, 0);
+        LocalDateTime ahoraFijo = LocalDateTime.of(LocalDate.now(), LocalTime.of(14, 0));
+        prepararMedicoYFranjaDisponibles(MEDICO_ID, FECHA_FUTURA, hora);
+        Cita activa = new Cita(PACIENTE_ID, "doc-2", FECHA_FUTURA.plusDays(1), LocalTime.of(9, 0), EstadoCita.CONFIRMADA);
+        Cita hoyHoraPasada = new Cita(PACIENTE_ID, "doc-3", LocalDate.now(), LocalTime.of(10, 0), EstadoCita.PENDIENTE);
+        Cita completadaHoy = new Cita(PACIENTE_ID, MEDICO_ID, FECHA_FUTURA, LocalTime.of(8, 0), EstadoCita.COMPLETADA);
+        when(citaRepository.findByPacienteIdIn(Set.of(PACIENTE_ID)))
+                .thenReturn(List.of(activa, hoyHoraPasada, completadaHoy));
+
+        Cita guardada = new Cita(PACIENTE_ID, MEDICO_ID, FECHA_FUTURA, hora, EstadoCita.PENDIENTE);
+        guardada.setId(25L);
+        when(citaRepository.save(any(Cita.class))).thenReturn(guardada);
+
+        CitaDTO dto = service.agendarCita(
+                new AgendarCitaRequest(MEDICO_ID, FECHA_FUTURA, hora), PACIENTE_ID, ahoraFijo);
+
+        assertThat(dto.getId()).isEqualTo(25L);
+        verify(citaRepository).save(any(Cita.class));
+    }
+
+    @Test
     void agendarCita_mismoDiaYMismoMedico_lanzaExcepcion() {
         LocalTime hora = LocalTime.of(10, 0);
         prepararMedicoYFranjaDisponibles(MEDICO_ID, FECHA_FUTURA, hora);
         Cita citaMismoMedico = new Cita(PACIENTE_ID, MEDICO_ID, FECHA_FUTURA, LocalTime.of(8, 0), EstadoCita.CONFIRMADA);
-        when(citaRepository.findByPacienteId(PACIENTE_ID)).thenReturn(List.of(citaMismoMedico));
+        when(citaRepository.findByPacienteIdIn(Set.of(PACIENTE_ID))).thenReturn(List.of(citaMismoMedico));
 
         AgendarCitaRequest request = new AgendarCitaRequest(MEDICO_ID, FECHA_FUTURA, hora);
 
         assertThatThrownBy(() -> service.agendarCita(request, PACIENTE_ID))
-                .isInstanceOf(IllegalArgumentException.class)
+                .isInstanceOf(ReglaAgendamientoException.class)
                 .hasMessage("El paciente ya tiene una cita con este médico en esta fecha");
 
         verify(citaRepository, never()).save(any(Cita.class));
@@ -429,7 +453,7 @@ class CitaServiceTest {
         LocalTime hora = LocalTime.of(10, 0);
         prepararMedicoYFranjaDisponibles(MEDICO_ID, FECHA_FUTURA, hora);
         Cita citaOtroMedico = new Cita(PACIENTE_ID, "doc-2", FECHA_FUTURA, LocalTime.of(8, 0), EstadoCita.CONFIRMADA);
-        when(citaRepository.findByPacienteId(PACIENTE_ID)).thenReturn(List.of(citaOtroMedico));
+        when(citaRepository.findByPacienteIdIn(Set.of(PACIENTE_ID))).thenReturn(List.of(citaOtroMedico));
 
         Cita guardada = new Cita(PACIENTE_ID, MEDICO_ID, FECHA_FUTURA, hora, EstadoCita.PENDIENTE);
         guardada.setId(24L);
@@ -439,6 +463,27 @@ class CitaServiceTest {
 
         assertThat(dto.getId()).isEqualTo(24L);
         verify(citaRepository).save(any(Cita.class));
+    }
+
+    @Test
+    void agendarCita_pacienteConCitaPorUuidYCitaPorEmail_cuentaAmbasYLanzaExcepcion() {
+        LocalTime hora = LocalTime.of(10, 0);
+        prepararMedicoYFranjaDisponibles(MEDICO_ID, FECHA_FUTURA, hora);
+        User paciente = new User("uuid-pac-1", "Ana Ruiz", PACIENTE_ID, "1061000001", "3001112233", "hash", RoleEnum.PATIENT);
+        when(userRepository.findByEmail(PACIENTE_ID)).thenReturn(Optional.of(paciente));
+
+        Cita citaPorUuid = new Cita("uuid-pac-1", "doc-2", FECHA_FUTURA.plusDays(1), LocalTime.of(9, 0), EstadoCita.PENDIENTE);
+        Cita citaPorEmail = new Cita(PACIENTE_ID, "doc-3", FECHA_FUTURA.plusDays(2), LocalTime.of(11, 0), EstadoCita.CONFIRMADA);
+        when(citaRepository.findByPacienteIdIn(Set.of(PACIENTE_ID, "uuid-pac-1")))
+                .thenReturn(List.of(citaPorUuid, citaPorEmail));
+
+        AgendarCitaRequest request = new AgendarCitaRequest(MEDICO_ID, FECHA_FUTURA, hora);
+
+        assertThatThrownBy(() -> service.agendarCita(request, PACIENTE_ID))
+                .isInstanceOf(ReglaAgendamientoException.class)
+                .hasMessage("El paciente ya tiene el límite de 2 citas activas permitidas");
+
+        verify(citaRepository, never()).save(any(Cita.class));
     }
 
     private void prepararMedicoYFranjaDisponibles(String medicoId, LocalDate fecha, LocalTime hora) {

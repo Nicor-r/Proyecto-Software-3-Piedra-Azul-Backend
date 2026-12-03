@@ -176,4 +176,42 @@ class CitasAuthorizationInterceptorTest {
                 .extracting("statusCode")
                 .isEqualTo(HttpStatus.UNAUTHORIZED);
     }
+
+    @Test
+    void preHandle_agendarConTokenPaciente_permiteAcceso() {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/citas/agendar");
+        request.addHeader("Authorization", "Bearer paciente-token");
+        when(tokenProvider.validateToken("paciente-token")).thenReturn(true);
+        when(tokenProvider.getRoleFromToken("paciente-token")).thenReturn(RoleEnum.PATIENT);
+
+        boolean allowed = interceptor.preHandle(request, new MockHttpServletResponse(), new Object());
+
+        assertThat(allowed).isTrue();
+    }
+
+    @Test
+    void preHandle_agendarConOtrosRoles_retornaForbidden() {
+        for (RoleEnum rol : new RoleEnum[] { RoleEnum.AGENDADOR, RoleEnum.ADMIN, RoleEnum.MEDICO, RoleEnum.THERAPIST }) {
+            String token = "token-agendar-" + rol.name();
+            MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/citas/agendar");
+            request.addHeader("Authorization", "Bearer " + token);
+            when(tokenProvider.validateToken(token)).thenReturn(true);
+            when(tokenProvider.getRoleFromToken(token)).thenReturn(rol);
+
+            assertThatThrownBy(() -> interceptor.preHandle(request, new MockHttpServletResponse(), new Object()))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .extracting("statusCode")
+                    .isEqualTo(HttpStatus.FORBIDDEN);
+        }
+    }
+
+    @Test
+    void preHandle_agendarSinToken_retornaUnauthorized() {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/citas/agendar");
+
+        assertThatThrownBy(() -> interceptor.preHandle(request, new MockHttpServletResponse(), new Object()))
+                .isInstanceOf(ResponseStatusException.class)
+                .extracting("statusCode")
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
+    }
 }

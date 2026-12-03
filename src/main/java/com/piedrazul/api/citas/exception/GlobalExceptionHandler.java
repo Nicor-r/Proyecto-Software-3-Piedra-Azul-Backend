@@ -25,6 +25,16 @@ public class GlobalExceptionHandler {
         ));
     }
 
+    @ExceptionHandler(ReglaAgendamientoException.class)
+    public ResponseEntity<Map<String, Object>> handleReglaAgendamiento(ReglaAgendamientoException ex) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
+                "timestamp", LocalDateTime.now().toString(),
+                "status", 409,
+                "error", "CONFLICT",
+                "message", ex.getMessage()
+        ));
+    }
+
     @ExceptionHandler(CancelacionNoPermitidaException.class)
     public ResponseEntity<Map<String, Object>> handleCancelacionNoPermitida(CancelacionNoPermitidaException ex) {
         return ResponseEntity.badRequest().body(Map.of(

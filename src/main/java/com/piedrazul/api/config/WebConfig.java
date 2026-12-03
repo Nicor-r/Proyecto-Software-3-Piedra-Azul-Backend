@@ -63,6 +63,7 @@ public class WebConfig implements WebMvcConfigurer {
 
         registry.addInterceptor(citasAuthorizationInterceptor)
                 .addPathPatterns("/api/citas",
+                        "/api/citas/agendar",
                         "/api/citas/exportar",
                         "/api/citas/exportar-agendador",
                         "/api/citas/*/cancelar",
