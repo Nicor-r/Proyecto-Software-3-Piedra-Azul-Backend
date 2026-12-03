@@ -7,6 +7,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.web.server.ResponseStatusException;
 
 import com.piedrazul.api.iam.domain.User;
 import com.piedrazul.api.iam.dto.LoginRequest;
@@ -26,9 +28,13 @@ public class AuthController {
     private final AuthService authService;
     private final UserMapper userMapper;
 
-    public AuthController(AuthService authService, UserMapper userMapper) {
+    private final boolean loginLocalHabilitado;
+
+    public AuthController(AuthService authService, UserMapper userMapper,
+                          @Value("${app.auth.login-local.habilitado:false}") boolean loginLocalHabilitado) {
         this.authService = authService;
         this.userMapper = userMapper;
+        this.loginLocalHabilitado = loginLocalHabilitado;
     }
 
     @PostMapping("/register")
@@ -40,6 +46,10 @@ public class AuthController {
 
     @PostMapping("/login")
     public ResponseEntity<TokenResponse> login(@RequestBody @Valid LoginRequest request) {
+        if (!loginLocalHabilitado) {
+            // El inicio de sesión se hace contra Keycloak
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+        }
         TokenResponse tokenResponse = authService.login(request);
         return ResponseEntity.ok(tokenResponse);
     }
