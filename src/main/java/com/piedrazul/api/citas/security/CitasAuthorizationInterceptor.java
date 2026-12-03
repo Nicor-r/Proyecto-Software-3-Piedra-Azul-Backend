@@ -9,7 +9,9 @@ import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 import com.piedrazul.api.iam.domain.RoleEnum;
+import com.piedrazul.api.iam.domain.User;
 import com.piedrazul.api.iam.provider.TokenProvider;
+import com.piedrazul.api.iam.repository.UserRepository;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -36,10 +38,18 @@ public class CitasAuthorizationInterceptor implements HandlerInterceptor {
     private static final Set<RoleEnum> CANCELAR_ROLES =
         Set.of(RoleEnum.PATIENT);
 
-    private final TokenProvider tokenProvider;
+    /** Agendar, ver las propias citas y consultar franjas: solo el paciente (la cita queda a su nombre). */
+    private static final Set<RoleEnum> PACIENTE_ROLES =
+        Set.of(RoleEnum.PATIENT);
 
-    public CitasAuthorizationInterceptor(TokenProvider tokenProvider) {
+    private static final String RUTA_HISTORIAL = "/api/citas/paciente/";
+
+    private final TokenProvider tokenProvider;
+    private final UserRepository userRepository;
+
+    public CitasAuthorizationInterceptor(TokenProvider tokenProvider, UserRepository userRepository) {
         this.tokenProvider = tokenProvider;
+        this.userRepository = userRepository;
     }
 
     @Override
@@ -102,10 +112,22 @@ public class CitasAuthorizationInterceptor implements HandlerInterceptor {
             return true;
         }
 
-        if (path.startsWith("/api/citas/paciente/")) {
+        if (path.startsWith(RUTA_HISTORIAL)) {
             if (!HISTORIAL_ROLES.contains(role)) {
                 throw new ResponseStatusException(
                     HttpStatus.FORBIDDEN, "Rol no autorizado para consultar historial");
+            }
+            if (role == RoleEnum.PATIENT) {
+                exigirHistorialPropio(token, path);
+            }
+            return true;
+        }
+
+        if (path.equals("/api/citas/agendar") || path.equals("/api/citas/mis-citas")
+                || path.equals("/api/citas/disponibles")) {
+            if (!PACIENTE_ROLES.contains(role)) {
+                throw new ResponseStatusException(
+                    HttpStatus.FORBIDDEN, "Solo un paciente puede agendar y consultar sus citas");
             }
             return true;
         }
@@ -119,5 +141,19 @@ public class CitasAuthorizationInterceptor implements HandlerInterceptor {
         }
 
         throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Ruta no autorizada");
+    }
+
+    /** Un paciente solo puede consultar el historial de su propia cedula. */
+    private void exigirHistorialPropio(String token, String path) {
+        String cedula = path.substring(RUTA_HISTORIAL.length()).replaceAll("/+$", "");
+        String email = tokenProvider.getEmailFromToken(token);
+        boolean esPropia = email != null && userRepository.findByEmail(email)
+                .map(User::getNumeroIdentificacion)
+                .filter(cedula::equals)
+                .isPresent();
+        if (!esPropia) {
+            throw new ResponseStatusException(
+                HttpStatus.FORBIDDEN, "Un paciente solo puede consultar su propio historial");
+        }
     }
 }
